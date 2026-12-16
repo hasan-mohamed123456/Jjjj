@@ -1,3 +1,4 @@
+
 name: Android Build (WatsChat)
 
 on:
@@ -25,6 +26,28 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Check configured secrets
+        id: check_secrets
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "google_services=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "google_services=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && \
+             [ -n "$STORE_PASSWORD" ] && \
+             [ -n "$KEY_PASSWORD" ]; then
+            echo "release_keys=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release_keys=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Prepare debug keystore
         run: |
           if [ ! -f debug.keystore ]; then
@@ -43,8 +66,8 @@ jobs:
             fi
           fi
 
-      - name: Restore google-services.json from secret if missing
-        if: ${{ secrets.GOOGLE_SERVICES_JSON != '' }}
+      - name: Restore google-services.json
+        if: steps.check_secrets.outputs.google_services == 'true'
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
@@ -68,8 +91,8 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      - name: Build Signed Release APK & AAB (optional)
-        if: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' && secrets.STORE_PASSWORD != '' && secrets.KEY_PASSWORD != '' }}
+      - name: Build Signed Release APK & AAB
+        if: steps.check_secrets.outputs.release_keys == 'true'
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -80,7 +103,7 @@ jobs:
           ./gradlew :app:assembleRelease :app:bundleRelease
 
       - name: Upload Release APK & AAB artifacts
-        if: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' && secrets.STORE_PASSWORD != '' && secrets.KEY_PASSWORD != '' }}
+        if: steps.check_secrets.outputs.release_keys == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: watschat-release-outputs
