@@ -1,4 +1,5 @@
 
+
 name: Android Build (WatsChat)
 
 on:
@@ -48,6 +49,50 @@ jobs:
             echo "release_keys=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Restore Firebase configuration
+        if: steps.check_secrets.outputs.google_services == 'true'
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          mkdir -p app
+          printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+
+      - name: Validate Firebase configuration
+        run: |
+          if [ ! -f app/google-services.json ]; then
+            echo "ERROR: app/google-services.json is missing"
+            exit 1
+          fi
+
+          python3 -c '
+          import json
+          with open("app/google-services.json") as f:
+              data = json.load(f)
+
+          clients = data.get("client", [])
+          package = "com.aistudio.watschat.kxmpzq"
+
+          matching = [
+              c for c in clients
+              if c.get("client_info", {})
+                .get("android_client_info", {})
+                .get("package_name") == package
+          ]
+
+          assert matching, "Android package name does not match"
+
+          ids = [
+              c["client_id"]
+              for app in matching
+              for c in app.get("oauth_client", [])
+              if c.get("client_type") == 3
+          ]
+
+          assert ids, "Web OAuth Client ID is missing"
+
+          print("Firebase configuration validated successfully")
+          '
+
       - name: Prepare debug keystore
         run: |
           if [ ! -f debug.keystore ]; then
@@ -66,23 +111,35 @@ jobs:
             fi
           fi
 
-      - name: Restore google-services.json
-        if: steps.check_secrets.outputs.google_services == 'true'
-        env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-        run: |
-          if [ ! -f app/google-services.json ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-          fi
-
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      - name: Clean Gradle cache and build
+        run: |
+          ./gradlew --stop
+          ./gradlew clean --no-build-cache
+
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest
+        run: |
+          ./gradlew --no-build-cache --rerun-tasks :app:testDebugUnitTest
+
+      - name: Inspect generated Firebase resources
+        run: |
+          find app/build/generated/res/google-services \
+            -type f -name values.xml \
+            -print -exec cat {} \;
+
+      - name: Verify default web client ID
+        run: |
+          grep -R "default_web_client_id" \
+            app/build/generated/res/google-services/ || {
+              echo "ERROR: default_web_client_id was not generated"
+              exit 1
+            }
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug
+        run: |
+          ./gradlew --no-build-cache :app:assembleDebug
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
@@ -100,7 +157,7 @@ jobs:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
         run: |
           printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
-          ./gradlew :app:assembleRelease :app:bundleRelease
+          ./gradlew --no-build-cache :app:assembleRelease :app:bundleRelease
 
       - name: Upload Release APK & AAB artifacts
         if: steps.check_secrets.outputs.release_keys == 'true'
