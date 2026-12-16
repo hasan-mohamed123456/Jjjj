@@ -2,9 +2,22 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.model.Contact
+import com.example.data.model.StatusUpdate
+import com.example.data.model.UiState
+import com.example.data.model.UserProfile
+import com.example.ui.screens.ContactsScreen
+import com.example.ui.theme.WatsChatTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -13,6 +26,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class ExampleRobolectricTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
 
     @Test
     fun `read string from context`() {
@@ -30,5 +46,180 @@ class ExampleRobolectricTest {
 
         assertTrue(dbId.isNotBlank())
         assertTrue(webClientId.endsWith(".apps.googleusercontent.com"))
+    }
+
+    @Test
+    fun `contacts screen searches statuses and starts chat in one tap`() {
+        val selfProfile = UserProfile(uid = "u_me", displayName = "حسن", handle = "hasan_1")
+        val contacts = listOf(
+            Contact(
+                id = "u_1",
+                contactUid = "u_1",
+                handle = "ahmed_99",
+                displayName = "أحمد علي",
+                about = "متاح في العمل"
+            ),
+            Contact(
+                id = "u_2",
+                contactUid = "u_2",
+                handle = "sara_k",
+                displayName = "سارة خالد",
+                about = "في إجازة"
+            )
+        )
+        val statuses = listOf(
+            StatusUpdate(
+                id = "s_1",
+                userId = "u_1",
+                authorName = "أحمد علي",
+                text = "مشروع جديد اليوم",
+                viewerUids = listOf("u_me", "u_1")
+            )
+        )
+        var startedWithUid: String? = null
+
+        composeRule.setContent {
+            WatsChatTheme {
+                ContactsScreen(
+                    currentUserId = "u_me",
+                    userProfile = selfProfile,
+                    contactsState = UiState.Success(contacts),
+                    statusesState = UiState.Success(statuses),
+                    isBusy = false,
+                    showAddDialogExternal = false,
+                    onDismissAddDialogExternal = {},
+                    onOpenAddDialog = {},
+                    onAddContactByHandle = { _, _ -> },
+                    onStartChat = { _, contact -> startedWithUid = contact.contactUid },
+                    onOpenSelfChat = {},
+                    onStartCall = { _, _, _ -> },
+                    onToggleBlock = {},
+                    onDeleteContact = {},
+                    onRetryInit = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("أحمد علي").assertIsDisplayed()
+        composeRule.onNodeWithText("متاح في العمل").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("contacts_search_input").performTextInput("سارة")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("سارة خالد").assertIsDisplayed()
+        composeRule.onNodeWithText("في إجازة").assertIsDisplayed()
+        composeRule.onNodeWithText("أحمد علي").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("start_chat_button_u_2").performClick()
+        assertEquals("u_2", startedWithUid)
+    }
+
+    @Test
+    fun `instant messaging sends text immediately shows pending state and receives updates`() {
+        val now = com.google.firebase.Timestamp.now()
+        val chat = com.example.data.model.ChatThread(
+            id = "dm_u_me_u_1",
+            chatType = "direct",
+            memberUids = listOf("u_me", "u_1"),
+            memberNames = mapOf("u_me" to "حسن", "u_1" to "أحمد علي")
+        )
+        val initialMessages = listOf(
+            com.example.data.model.ChatMessage(
+                id = "m1",
+                chatId = chat.id,
+                senderId = "u_1",
+                senderName = "أحمد علي",
+                text = "مرحباً حسن!",
+                createdAt = now,
+                readBy = listOf("u_1")
+            )
+        )
+        val messagesState = androidx.compose.runtime.mutableStateOf(initialMessages)
+        var sentTexts = mutableListOf<String>()
+        var markReadCalls = 0
+
+        composeRule.setContent {
+            WatsChatTheme {
+                com.example.ui.screens.ChatDetailContent(
+                    currentUserId = "u_me",
+                    userProfile = UserProfile(uid = "u_me", displayName = "حسن", handle = "hasan_1"),
+                    chatState = UiState.Success(chat),
+                    messagesState = UiState.Success(messagesState.value),
+                    replyingTo = null,
+                    isSendingImage = false,
+                    readReceiptsEnabled = true,
+                    enterToSend = true,
+                    onBack = {},
+                    onStartCall = { _, _, _ -> },
+                    onMarkRead = { _, _ -> markReadCalls++ },
+                    onSendText = { _, text ->
+                        sentTexts.add(text)
+                        messagesState.value = messagesState.value + com.example.data.model.ChatMessage(
+                            id = "m_local_${sentTexts.size}",
+                            chatId = chat.id,
+                            senderId = "u_me",
+                            senderName = "حسن",
+                            text = text,
+                            createdAt = null,
+                            readBy = listOf("u_me"),
+                            isPendingWrite = true
+                        )
+                    },
+                    onPickImage = {},
+                    onSetReplyTarget = {},
+                    onToggleReaction = { _, _ -> },
+                    onToggleStar = {},
+                    onDeleteForEveryone = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("اليوم").assertIsDisplayed()
+        composeRule.onNodeWithText("مرحباً حسن!").assertIsDisplayed()
+        assertTrue(markReadCalls >= 1)
+
+        // Type and send a text message immediately
+        composeRule.onNodeWithTag("message_composer_input").performTextInput("أهلاً أحمد، كل شيء تمام!")
+        composeRule.onNodeWithTag("send_message_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("أهلاً أحمد، كل شيء تمام!"), sentTexts)
+        composeRule.onNodeWithText("أهلاً أحمد، كل شيء تمام!").assertIsDisplayed()
+        composeRule.onNode(
+            androidx.compose.ui.test.hasContentDescription("جارٍ الإرسال")
+        ).assertIsDisplayed()
+
+        // Confirm server write and receive a reply in real time
+        messagesState.value = messagesState.value.map {
+            if (it.id == "m_local_1") it.copy(isPendingWrite = false, createdAt = now) else it
+        } + com.example.data.model.ChatMessage(
+            id = "m2",
+            chatId = chat.id,
+            senderId = "u_1",
+            senderName = "أحمد علي",
+            text = "ممتاز، وصلت رسالتك فوراً!",
+            createdAt = now,
+            readBy = listOf("u_1")
+        )
+        composeRule.waitForIdle()
+
+        composeRule.onNode(
+            androidx.compose.ui.test.hasContentDescription("جارٍ الإرسال")
+        ).assertDoesNotExist()
+        composeRule.onNodeWithText("ممتاز، وصلت رسالتك فوراً!").assertIsDisplayed()
+    }
+
+    @Test
+    fun `message day helpers format today and yesterday in arabic`() {
+        val now = com.google.firebase.Timestamp.now()
+        assertEquals("اليوم", com.example.ui.components.formatMessageDayLabel(now))
+
+        val yesterdayCal = java.util.Calendar.getInstance().apply {
+            add(java.util.Calendar.DAY_OF_YEAR, -1)
+        }
+        val yesterday = com.google.firebase.Timestamp(yesterdayCal.time)
+        assertEquals("أمس", com.example.ui.components.formatMessageDayLabel(yesterday))
+        assertTrue(com.example.ui.components.formatMessageDayKey(now).matches(Regex("""\d{4}-\d{2}-\d{2}""")))
     }
 }

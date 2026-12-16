@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -195,16 +196,26 @@ fun MessageStatusTicks(
     isRead: Boolean,
     isDelivered: Boolean,
     tintDefault: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isPending: Boolean = false
 ) {
     val watsColors = LocalWatsChatColors.current
-    val icon = if (isRead || isDelivered) Icons.Filled.DoneAll else Icons.Filled.Check
-    val tint = if (isRead) watsColors.readTick else tintDefault
+    val icon = when {
+        isPending -> Icons.Filled.Schedule
+        isRead || isDelivered -> Icons.Filled.DoneAll
+        else -> Icons.Filled.Check
+    }
+    val tint = if (isRead && !isPending) watsColors.readTick else tintDefault
+    val desc = when {
+        isPending -> "جارٍ الإرسال"
+        isRead -> "تمت القراءة"
+        else -> "تم الإرسال"
+    }
     Icon(
         imageVector = icon,
-        contentDescription = if (isRead) "تمت القراءة" else "تم الإرسال",
+        contentDescription = desc,
         tint = tint,
-        modifier = modifier.size(16.dp)
+        modifier = modifier.size(15.dp)
     )
 }
 
@@ -247,6 +258,25 @@ fun formatChatTimestamp(timestamp: Timestamp?): String {
 fun formatMessageTime(timestamp: Timestamp?): String {
     val date = timestamp?.toDate() ?: Date()
     return SimpleDateFormat("h:mm a", Locale("ar")).format(date)
+}
+
+fun formatMessageDayKey(timestamp: Timestamp?): String {
+    val date = timestamp?.toDate() ?: Date()
+    return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(date)
+}
+
+fun formatMessageDayLabel(timestamp: Timestamp?): String {
+    val date = timestamp?.toDate() ?: Date()
+    val now = Calendar.getInstance()
+    val cal = Calendar.getInstance().apply { time = date }
+    val sameDay = now.get(Calendar.YEAR) == cal.get(Calendar.YEAR) &&
+        now.get(Calendar.DAY_OF_YEAR) == cal.get(Calendar.DAY_OF_YEAR)
+    if (sameDay) return "اليوم"
+    now.add(Calendar.DAY_OF_YEAR, -1)
+    val yesterday = now.get(Calendar.YEAR) == cal.get(Calendar.YEAR) &&
+        now.get(Calendar.DAY_OF_YEAR) == cal.get(Calendar.DAY_OF_YEAR)
+    if (yesterday) return "أمس"
+    return SimpleDateFormat("d MMMM yyyy", Locale("ar")).format(date)
 }
 
 fun formatDuration(seconds: Long): String {

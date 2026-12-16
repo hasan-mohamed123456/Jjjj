@@ -135,6 +135,49 @@ class MainViewModel(
         }
     }
 
+    fun retryInitialization() {
+        viewModelScope.launch {
+            _isActionBusy.value = true
+            repository.ensureUserInitialized()
+                .onFailure { err ->
+                    _events.tryEmit(err.localizedMessage ?: "تعذر تهيئة الحساب")
+                }
+            _isActionBusy.value = false
+        }
+    }
+
+    fun toggleBlockContact(contact: Contact) {
+        val targetBlocked = !contact.blocked
+        viewModelScope.launch {
+            _isActionBusy.value = true
+            repository.toggleBlockContact(contact.id, targetBlocked)
+                .onSuccess {
+                    _events.tryEmit(
+                        if (targetBlocked) "تم حظر ${contact.displayName}"
+                        else "تم إلغاء حظر ${contact.displayName}"
+                    )
+                }
+                .onFailure {
+                    _events.tryEmit(it.localizedMessage ?: "تعذر تحديث حالة الحظر")
+                }
+            _isActionBusy.value = false
+        }
+    }
+
+    fun deleteContact(contact: Contact) {
+        viewModelScope.launch {
+            _isActionBusy.value = true
+            repository.deleteContact(contact.id)
+                .onSuccess {
+                    _events.tryEmit("تم حذف ${contact.displayName} من جهات الاتصال")
+                }
+                .onFailure {
+                    _events.tryEmit(it.localizedMessage ?: "تعذر حذف جهة الاتصال")
+                }
+            _isActionBusy.value = false
+        }
+    }
+
     fun addContactByHandle(handle: String, onAdded: (Contact) -> Unit = {}) {
         viewModelScope.launch {
             _isActionBusy.value = true

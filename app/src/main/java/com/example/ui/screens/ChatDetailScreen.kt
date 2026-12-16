@@ -5,6 +5,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -27,7 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
@@ -57,6 +60,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -65,7 +69,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -98,6 +104,8 @@ import com.example.ui.components.MessageStatusTicks
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.compressUriToBase64
 import com.example.ui.components.decodeBase64ToBitmap
+import com.example.ui.components.formatMessageDayKey
+import com.example.ui.components.formatMessageDayLabel
 import com.example.ui.components.formatMessageTime
 import com.example.ui.theme.LocalWatsChatColors
 import com.example.ui.theme.StarGold
@@ -119,9 +127,7 @@ fun ChatDetailScreen(
 ) {
     BackHandler { onBack() }
 
-    val watsColors = LocalWatsChatColors.current
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -129,14 +135,6 @@ fun ChatDetailScreen(
     val messagesState by viewModel.messages.collectAsStateWithLifecycle()
     val replyingTo by viewModel.replyingTo.collectAsStateWithLifecycle()
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
-
-    var messageText by remember { mutableStateOf("") }
-    var searchOpen by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
-    var showEmojiStrip by remember { mutableStateOf(false) }
-    var selectedMessageForMenu by remember { mutableStateOf<ChatMessage?>(null) }
-
-    val listState = rememberLazyListState()
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -149,10 +147,9 @@ fun ChatDetailScreen(
                     viewModel.sendImage(
                         chatThread = currentChat,
                         senderName = userProfile?.displayName ?: "أنا",
-                        caption = messageText,
+                        caption = "",
                         imageBase64 = base64
                     )
-                    messageText = ""
                 } else {
                     snackbarHostState.showSnackbar("تعذر معالجة الصورة المختارة")
                 }
@@ -166,20 +163,95 @@ fun ChatDetailScreen(
         }
     }
 
+    ChatDetailContent(
+        currentUserId = viewModel.currentUserId,
+        userProfile = userProfile,
+        chatState = chatState,
+        messagesState = messagesState,
+        replyingTo = replyingTo,
+        isSendingImage = isSending,
+        readReceiptsEnabled = readReceiptsEnabled,
+        enterToSend = enterToSend,
+        snackbarHostState = snackbarHostState,
+        onBack = onBack,
+        onStartCall = onStartCall,
+        onMarkRead = { chat, messages ->
+            viewModel.markRead(chat, messages, readReceiptsEnabled)
+        },
+        onSendText = { chat, text ->
+            viewModel.sendText(chat, userProfile?.displayName ?: "أنا", text)
+        },
+        onPickImage = {
+            photoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        },
+        onSetReplyTarget = { viewModel.setReplyTarget(it) },
+        onToggleReaction = { msg, emoji -> viewModel.toggleReaction(msg, emoji) },
+        onToggleStar = { msg -> viewModel.toggleStar(msg) },
+        onDeleteForEveryone = { msg -> viewModel.deleteForEveryone(msg) }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatDetailContent(
+    currentUserId: String,
+    userProfile: UserProfile?,
+    chatState: UiState<ChatThread?>,
+    messagesState: UiState<List<ChatMessage>>,
+    replyingTo: ChatMessage?,
+    isSendingImage: Boolean,
+    readReceiptsEnabled: Boolean,
+    enterToSend: Boolean,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
+    onBack: () -> Unit,
+    onStartCall: (receiverUid: String, receiverName: String, callType: String) -> Unit,
+    onMarkRead: (ChatThread, List<ChatMessage>) -> Unit,
+    onSendText: (ChatThread, String) -> Unit,
+    onPickImage: () -> Unit,
+    onSetReplyTarget: (ChatMessage?) -> Unit,
+    onToggleReaction: (ChatMessage, String) -> Unit,
+    onToggleStar: (ChatMessage) -> Unit,
+    onDeleteForEveryone: (ChatMessage) -> Unit
+) {
+    val watsColors = LocalWatsChatColors.current
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+
+    var messageText by remember { mutableStateOf("") }
+    var searchOpen by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var showEmojiStrip by remember { mutableStateOf(false) }
+    var selectedMessageForMenu by remember { mutableStateOf<ChatMessage?>(null) }
+
+    val listState = rememberLazyListState()
+
     val currentChat = (chatState as? UiState.Success)?.data
     val messageList = (messagesState as? UiState.Success)?.data.orEmpty()
+    var previousMessageCount by remember(currentChat?.id) { mutableIntStateOf(0) }
+    val showScrollToBottom by remember {
+        derivedStateOf { listState.canScrollForward }
+    }
 
     LaunchedEffect(currentChat?.id, messageList.size, readReceiptsEnabled) {
         if (currentChat != null) {
-            viewModel.markRead(currentChat, messageList, readReceiptsEnabled)
+            onMarkRead(currentChat, messageList)
         }
         if (messageList.isNotEmpty() && searchQuery.isBlank()) {
-            listState.animateScrollToItem(messageList.lastIndex)
+            val isInitialLoad = previousMessageCount == 0
+            val sentByMe = messageList.lastOrNull()?.senderId == currentUserId
+            if (isInitialLoad) {
+                listState.scrollToItem(messageList.lastIndex)
+            } else if (messageList.size > previousMessageCount && (!listState.canScrollForward || sentByMe)) {
+                listState.animateScrollToItem(messageList.lastIndex)
+            }
         }
+        previousMessageCount = messageList.size
     }
 
-    val chatTitle = currentChat?.resolveTitle(viewModel.currentUserId) ?: "المحادثة"
-    val otherUid = currentChat?.memberUids?.firstOrNull { it != viewModel.currentUserId }
+    val chatTitle = currentChat?.resolveTitle(currentUserId) ?: "المحادثة"
+    val otherUid = currentChat?.memberUids?.firstOrNull { it != currentUserId }
     val chatSubtitle = when (currentChat?.chatType) {
         "self" -> "ملاحظاتك الشخصية"
         "group" -> "${currentChat.memberUids.size} أعضاء"
@@ -206,7 +278,7 @@ fun ChatDetailScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         UserAvatar(
                             name = chatTitle,
-                            photoUrl = currentChat?.resolvePhotoUrl(viewModel.currentUserId),
+                            photoUrl = currentChat?.resolvePhotoUrl(currentUserId),
                             isGroup = currentChat?.chatType == "group",
                             isSelf = currentChat?.chatType == "self",
                             size = 38.dp
@@ -328,16 +400,62 @@ fun ChatDetailScreen(
                                     state = listState,
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.fillMaxSize()
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .testTag("messages_lazy_list")
                                 ) {
-                                    items(displayedMessages, key = { it.id }) { msg ->
-                                        MessageBubbleItem(
-                                            message = msg,
-                                            isMine = msg.senderId == viewModel.currentUserId,
-                                            isGroupChat = currentChat?.chatType == "group",
-                                            currentUserId = viewModel.currentUserId,
-                                            memberCount = currentChat?.memberUids?.size ?: 1,
-                                            onLongClick = { selectedMessageForMenu = msg }
+                                    itemsIndexed(
+                                        items = displayedMessages,
+                                        key = { _, it -> it.id }
+                                    ) { index, msg ->
+                                        val currentDayKey = formatMessageDayKey(msg.createdAt)
+                                        val previousDayKey = if (index > 0) {
+                                            formatMessageDayKey(displayedMessages[index - 1].createdAt)
+                                        } else {
+                                            null
+                                        }
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            if (index == 0 || currentDayKey != previousDayKey) {
+                                                DayDividerChip(
+                                                    label = formatMessageDayLabel(msg.createdAt)
+                                                )
+                                            }
+                                            MessageBubbleItem(
+                                                message = msg,
+                                                isMine = msg.senderId == currentUserId,
+                                                isGroupChat = currentChat?.chatType == "group",
+                                                currentUserId = currentUserId,
+                                                memberCount = currentChat?.memberUids?.size ?: 1,
+                                                onLongClick = { selectedMessageForMenu = msg }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = showScrollToBottom && searchQuery.isBlank(),
+                                    enter = fadeIn(),
+                                    exit = fadeOut(),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(12.dp)
+                                ) {
+                                    SmallFloatingActionButton(
+                                        onClick = {
+                                            scope.launch {
+                                                listState.animateScrollToItem(displayedMessages.lastIndex)
+                                            }
+                                        },
+                                        containerColor = MaterialTheme.colorScheme.surface,
+                                        contentColor = MaterialTheme.colorScheme.primary,
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("scroll_to_bottom_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.KeyboardArrowDown,
+                                            contentDescription = "الانتقال إلى أحدث رسالة"
                                         )
                                     }
                                 }
@@ -411,7 +529,7 @@ fun ChatDetailScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                IconButton(onClick = { viewModel.setReplyTarget(null) }) {
+                                IconButton(onClick = { onSetReplyTarget(null) }) {
                                     Icon(Icons.Filled.Close, contentDescription = "إلغاء الرد")
                                 }
                             }
@@ -461,12 +579,8 @@ fun ChatDetailScreen(
                                 ),
                                 keyboardActions = KeyboardActions(
                                     onSend = {
-                                        if (enterToSend && currentChat != null) {
-                                            viewModel.sendText(
-                                                currentChat,
-                                                userProfile?.displayName ?: "أنا",
-                                                messageText
-                                            )
+                                        if (enterToSend && currentChat != null && messageText.isNotBlank()) {
+                                            onSendText(currentChat, messageText)
                                             messageText = ""
                                         }
                                     }
@@ -476,18 +590,23 @@ fun ChatDetailScreen(
                                     .testTag("message_composer_input")
                             )
                             IconButton(
-                                onClick = {
-                                    photoPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                },
+                                onClick = onPickImage,
+                                enabled = !isSendingImage,
                                 modifier = Modifier.testTag("composer_photo_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.PhotoLibrary,
-                                    contentDescription = "إرسال صورة",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                if (isSendingImage) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.PhotoLibrary,
+                                        contentDescription = "إرسال صورة",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
@@ -496,37 +615,33 @@ fun ChatDetailScreen(
 
                     Surface(
                         onClick = {
-                            if (currentChat != null && messageText.isNotBlank() && !isSending) {
-                                viewModel.sendText(
-                                    currentChat,
-                                    userProfile?.displayName ?: "أنا",
-                                    messageText
-                                )
+                            if (currentChat != null && messageText.isNotBlank()) {
+                                onSendText(currentChat, messageText)
                                 messageText = ""
                             }
                         },
-                        enabled = messageText.isNotBlank() && !isSending && currentChat != null,
+                        enabled = messageText.isNotBlank() && currentChat != null,
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.secondary,
+                        color = if (messageText.isNotBlank() && currentChat != null) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
                         shadowElevation = 3.dp,
                         modifier = Modifier
                             .size(50.dp)
                             .testTag("send_message_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            if (isSending) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    color = Color.White,
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = "إرسال",
-                                    tint = Color.White
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "إرسال",
+                                tint = if (messageText.isNotBlank() && currentChat != null) {
+                                    Color.White
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
                         }
                     }
                 }
@@ -546,14 +661,14 @@ fun ChatDetailScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     QuickReactionEmojis.forEach { emoji ->
-                        val isPicked = msg.reactions[viewModel.currentUserId] == emoji
+                        val isPicked = msg.reactions[currentUserId] == emoji
                         Surface(
                             shape = CircleShape,
                             color = if (isPicked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
                                 .size(48.dp)
                                 .clickable {
-                                    viewModel.toggleReaction(msg, emoji)
+                                    onToggleReaction(msg, emoji)
                                     selectedMessageForMenu = null
                                 }
                         ) {
@@ -568,16 +683,16 @@ fun ChatDetailScreen(
                     headlineContent = { Text("رد") },
                     leadingContent = { Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = null) },
                     modifier = Modifier.clickable {
-                        viewModel.setReplyTarget(msg)
+                        onSetReplyTarget(msg)
                         selectedMessageForMenu = null
                     }
                 )
-                val isStarred = viewModel.currentUserId in msg.starredBy
+                val isStarred = currentUserId in msg.starredBy
                 ListItem(
                     headlineContent = { Text(if (isStarred) "إزالة التمييز بنجمة" else "تمييز بنجمة") },
                     leadingContent = { Icon(Icons.Filled.Star, contentDescription = null) },
                     modifier = Modifier.clickable {
-                        viewModel.toggleStar(msg)
+                        onToggleStar(msg)
                         selectedMessageForMenu = null
                     }
                 )
@@ -592,7 +707,7 @@ fun ChatDetailScreen(
                         }
                     )
                 }
-                if (msg.senderId == viewModel.currentUserId && !msg.deleted) {
+                if (msg.senderId == currentUserId && !msg.deleted) {
                     ListItem(
                         headlineContent = { Text("حذف لدى الجميع", color = MaterialTheme.colorScheme.error) },
                         leadingContent = {
@@ -603,7 +718,7 @@ fun ChatDetailScreen(
                             )
                         },
                         modifier = Modifier.clickable {
-                            viewModel.deleteForEveryone(msg)
+                            onDeleteForEveryone(msg)
                             selectedMessageForMenu = null
                         }
                     )
@@ -744,7 +859,8 @@ private fun MessageBubbleItem(
                     if (isMine && !message.deleted) {
                         MessageStatusTicks(
                             isRead = isReadByOthers,
-                            isDelivered = true,
+                            isDelivered = !message.isPendingWrite,
+                            isPending = message.isPendingWrite,
                             tintDefault = watsColors.bubbleTimestamp
                         )
                     }
@@ -766,6 +882,30 @@ private fun MessageBubbleItem(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun DayDividerChip(label: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+            shape = RoundedCornerShape(12.dp),
+            shadowElevation = 1.dp
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            )
         }
     }
 }

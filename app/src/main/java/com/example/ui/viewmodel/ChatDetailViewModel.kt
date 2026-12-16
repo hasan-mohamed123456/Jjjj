@@ -74,29 +74,29 @@ class ChatDetailViewModel(
     }
 
     fun markRead(chatThread: ChatThread, currentMessages: List<ChatMessage>, readReceiptsEnabled: Boolean) {
-        if (!readReceiptsEnabled) return
         viewModelScope.launch {
-            repository.markChatRead(chatThread, currentMessages)
+            repository.markChatRead(
+                chat = chatThread,
+                messages = currentMessages,
+                updateReadReceipts = readReceiptsEnabled
+            )
         }
     }
 
     fun sendText(chatThread: ChatThread, senderName: String, text: String) {
         val trimmed = text.trim()
-        if (trimmed.isEmpty() || _isSending.value) return
+        if (trimmed.isEmpty()) return
         val reply = _replyingTo.value
+        _replyingTo.value = null
         viewModelScope.launch {
-            _isSending.value = true
             repository.sendMessage(
                 chat = chatThread,
                 senderName = senderName,
                 text = trimmed,
                 replyTo = reply
-            ).onSuccess {
-                _replyingTo.value = null
-            }.onFailure {
+            ).onFailure {
                 _events.tryEmit(it.localizedMessage ?: "تعذر إرسال الرسالة")
             }
-            _isSending.value = false
         }
     }
 

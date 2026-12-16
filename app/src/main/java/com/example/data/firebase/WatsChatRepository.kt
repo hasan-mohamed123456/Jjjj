@@ -17,6 +17,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -159,12 +160,18 @@ class WatsChatRepository(
                 uid = uid,
                 upstream = db.collection("chats").document(chatId).collection("messages")
                     .whereArrayContains("memberUids", uid)
-                    .snapshots()
+                    .snapshots(MetadataChanges.INCLUDE)
                     .map { snapshot ->
-                        snapshot.toObjects(
-                            ChatMessage::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        ).sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                        snapshot.documents.mapNotNull { doc ->
+                            doc.toObject(
+                                ChatMessage::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )?.copy(isPendingWrite = doc.metadata.hasPendingWrites())
+                        }.sortedWith(
+                            compareBy<ChatMessage> {
+                                it.createdAt ?: Timestamp(Long.MAX_VALUE / 1000L, 0)
+                            }.thenBy { it.id }
+                        )
                     }
             )
         )
@@ -533,6 +540,25 @@ class WatsChatRepository(
         }
     }
 
+    suspend fun deleteContact(contactId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid
+        val path = "users/${uid ?: "unauthenticated"}/contacts/$contactId"
+        return try {
+            val activeUid = requireUserId()
+            require(contactId.isNotBlank()) { "Contact ID required" }
+            db.collection("users").document(activeUid)
+                .collection("contacts").document(contactId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     // --- CHATS ---
 
     suspend fun getOrCreateSelfChat(userProfile: UserProfile): Result<String> {
@@ -715,12 +741,20 @@ class WatsChatRepository(
         }
     }
 
-    suspend fun markChatRead(chat: ChatThread, messages: List<ChatMessage>): Result<Unit> {
+    suspend fun markChatRead(
+        chat: ChatThread,
+        messages: List<ChatMessage>,
+        updateReadReceipts: Boolean = true
+    ): Result<Unit> {
         val path = "chats/${chat.id}"
         return try {
             val uid = requireUserId()
             val needsChatReset = chat.unreadCountFor(uid) > 0
-            val unreadMessages = messages.filter { it.senderId != uid && uid !in it.readBy }.takeLast(20)
+            val unreadMessages = if (updateReadReceipts) {
+                messages.filter { it.senderId != uid && uid !in it.readBy }.takeLast(20)
+            } else {
+                emptyList()
+            }
             if (!needsChatReset && unreadMessages.isEmpty()) return Result.success(Unit)
 
             val batch = db.batch()

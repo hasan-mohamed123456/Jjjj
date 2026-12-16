@@ -457,8 +457,13 @@ private fun ChatThreadRow(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                 }
+                val previewText = when {
+                    chat.lastMessageText.isBlank() -> "لا توجد رسائل بعد"
+                    isSentByMe -> "أنت: ${chat.lastMessageText}"
+                    else -> chat.lastMessageText
+                }
                 Text(
-                    text = chat.lastMessageText.ifBlank { "لا توجد رسائل بعد" },
+                    text = previewText,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

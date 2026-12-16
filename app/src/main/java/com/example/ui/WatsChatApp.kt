@@ -12,9 +12,12 @@ import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -66,6 +69,7 @@ import com.example.ui.screens.ActiveCallDialog
 import com.example.ui.screens.CallsScreen
 import com.example.ui.screens.ChatDetailScreen
 import com.example.ui.screens.ChatsListScreen
+import com.example.ui.screens.ContactsScreen
 import com.example.ui.screens.NewChatSheet
 import com.example.ui.screens.SettingsAndProfileScreen
 import com.example.ui.screens.UpdatesScreen
@@ -80,6 +84,7 @@ import kotlinx.coroutines.launch
 
 private object Routes {
     const val CHATS = "chats"
+    const val CONTACTS = "contacts"
     const val UPDATES = "updates"
     const val CALLS = "calls"
     const val SETTINGS = "settings"
@@ -171,11 +176,12 @@ private fun AuthenticatedWatsChatShell(
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: Routes.CHATS
-    val isTopLevelRoute = currentRoute in setOf(Routes.CHATS, Routes.UPDATES, Routes.CALLS, Routes.SETTINGS)
+    val isTopLevelRoute = currentRoute in setOf(Routes.CHATS, Routes.CONTACTS, Routes.UPDATES, Routes.CALLS, Routes.SETTINGS)
 
     var showNewChatSheet by remember { mutableStateOf(false) }
     var newChatInitialGroupMode by remember { mutableStateOf(false) }
     var showStatusComposer by remember { mutableStateOf(false) }
+    var showAddContactDialog by remember { mutableStateOf(false) }
 
     val profile = (userProfileState as? UiState.Success)?.data
     val contactsList = (contactsState as? UiState.Success)?.data.orEmpty()
@@ -218,6 +224,23 @@ private fun AuthenticatedWatsChatShell(
                             },
                             label = { Text(stringResource(R.string.tab_chats)) },
                             modifier = Modifier.testTag("nav_chats")
+                        )
+                        NavigationBarItem(
+                            selected = currentRoute == Routes.CONTACTS,
+                            onClick = {
+                                navController.navigate(Routes.CONTACTS) {
+                                    popUpTo(Routes.CHATS)
+                                    launchSingleTop = true
+                                }
+                            },
+                            icon = {
+                                Icon(
+                                    imageVector = if (currentRoute == Routes.CONTACTS) Icons.Filled.Contacts else Icons.Outlined.Contacts,
+                                    contentDescription = stringResource(R.string.tab_contacts)
+                                )
+                            },
+                            label = { Text(stringResource(R.string.tab_contacts)) },
+                            modifier = Modifier.testTag("nav_contacts")
                         )
                         NavigationBarItem(
                             selected = currentRoute == Routes.UPDATES,
@@ -289,6 +312,17 @@ private fun AuthenticatedWatsChatShell(
                             Icon(Icons.Filled.AddComment, contentDescription = stringResource(R.string.new_chat))
                         }
                     }
+                    Routes.CONTACTS -> {
+                        FloatingActionButton(
+                            onClick = { showAddContactDialog = true },
+                            shape = RoundedCornerShape(16.dp),
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                            modifier = Modifier.testTag("contacts_add_fab")
+                        ) {
+                            Icon(Icons.Filled.PersonAdd, contentDescription = stringResource(R.string.add_by_handle))
+                        }
+                    }
                     Routes.UPDATES -> {
                         FloatingActionButton(
                             onClick = { showStatusComposer = true },
@@ -322,6 +356,22 @@ private fun AuthenticatedWatsChatShell(
                                 Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = stringResource(R.string.tab_chats))
                             },
                             label = { Text(stringResource(R.string.tab_chats)) }
+                        )
+                        NavigationRailItem(
+                            selected = currentRoute == Routes.CONTACTS,
+                            onClick = {
+                                navController.navigate(Routes.CONTACTS) {
+                                    popUpTo(Routes.CHATS)
+                                    launchSingleTop = true
+                                }
+                            },
+                            icon = {
+                                Icon(
+                                    imageVector = if (currentRoute == Routes.CONTACTS) Icons.Filled.Contacts else Icons.Outlined.Contacts,
+                                    contentDescription = stringResource(R.string.tab_contacts)
+                                )
+                            },
+                            label = { Text(stringResource(R.string.tab_contacts)) }
                         )
                         NavigationRailItem(
                             selected = currentRoute == Routes.UPDATES,
@@ -401,6 +451,41 @@ private fun AuthenticatedWatsChatShell(
                             onTogglePin = mainViewModel::toggleChatPin,
                             onToggleMute = mainViewModel::toggleChatMute,
                             onToggleArchive = mainViewModel::toggleChatArchive
+                        )
+                    }
+
+                    composable(Routes.CONTACTS) {
+                        ContactsScreen(
+                            currentUserId = currentUserId,
+                            userProfile = profile,
+                            contactsState = contactsState,
+                            statusesState = statusesState,
+                            isBusy = isActionBusy,
+                            showAddDialogExternal = showAddContactDialog,
+                            onDismissAddDialogExternal = { showAddContactDialog = false },
+                            onOpenAddDialog = { showAddContactDialog = true },
+                            onAddContactByHandle = { handle, onAdded ->
+                                mainViewModel.addContactByHandle(handle) {
+                                    onAdded()
+                                }
+                            },
+                            onStartChat = { p, contact ->
+                                mainViewModel.openDirectChat(p, contact) { chatId ->
+                                    navController.navigate(Routes.chatDetail(chatId))
+                                }
+                            },
+                            onOpenSelfChat = { p ->
+                                mainViewModel.openSelfChat(p) { chatId ->
+                                    navController.navigate(Routes.chatDetail(chatId))
+                                }
+                            },
+                            onStartCall = { receiverUid, receiverName, callType ->
+                                val p = profile ?: return@ContactsScreen
+                                mainViewModel.startCall(p, receiverUid, receiverName, callType)
+                            },
+                            onToggleBlock = mainViewModel::toggleBlockContact,
+                            onDeleteContact = mainViewModel::deleteContact,
+                            onRetryInit = mainViewModel::retryInitialization
                         )
                     }
 

@@ -5,9 +5,12 @@
     <string name="sign_in_with_google">المتابعة باستخدام Google</string>
     <string name="encrypted_badge">مزامنة سحابية آمنة وفورية</string>
     <string name="tab_chats">الدردشات</string>
+    <string name="tab_contacts">جهات الاتصال</string>
     <string name="tab_updates">المستجدات</string>
     <string name="tab_calls">المكالمات</string>
     <string name="tab_settings">الإعدادات</string>
+    <string name="contacts_title">جهات الاتصال</string>
+    <string name="search_contacts_hint">ابحث بالاسم أو المعرّف أو الحالة…</string>
     <string name="search_chats_hint">ابحث في الدردشات أو الرسائل…</string>
     <string name="filter_all">الكل</string>
     <string name="filter_unread">غير مقروءة</string>
