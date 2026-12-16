@@ -1,0 +1,1068 @@
+package com.example.data.firebase
+
+import android.content.Context
+import com.example.R
+import com.example.data.model.CallRecord
+import com.example.data.model.ChatMessage
+import com.example.data.model.ChatThread
+import com.example.data.model.Contact
+import com.example.data.model.PublicHandle
+import com.example.data.model.StatusUpdate
+import com.example.data.model.UserProfile
+import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+
+class WatsChatRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
+
+    private fun requireUserId(): String {
+        return auth.currentUser?.uid
+            ?: throw IllegalStateException("يجب تسجيل الدخول عبر Google قبل الوصول إلى البيانات.")
+    }
+
+    private fun <T> wrapFlow(
+        path: String,
+        uid: String,
+        upstream: Flow<T>
+    ): Flow<T> = upstream.catch { error ->
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val exceptionToLog = firestoreError ?: (error as? Exception)
+        if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+            handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+        }
+        throw error
+    }
+
+    // --- REALTIME STREAMS ---
+
+    fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Session user mismatch" }
+        val path = "users/$uid"
+        emitAll(
+            wrapFlow(
+                path = path,
+                uid = uid,
+                upstream = db.collection("users").document(uid)
+                    .snapshots()
+                    .map { snapshot ->
+                        if (snapshot.exists()) {
+                            snapshot.toObject(
+                                UserProfile::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )
+                        } else null
+                    }
+            )
+        )
+    }
+
+    fun observeContacts(userId: String): Flow<List<Contact>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Session user mismatch" }
+        val path = "users/$uid/contacts"
+        emitAll(
+            wrapFlow(
+                path = path,
+                uid = uid,
+                upstream = db.collection("users").document(uid).collection("contacts")
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            Contact::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ).sortedBy { it.displayName.lowercase() }
+                    }
+            )
+        )
+    }
+
+    fun observeChats(userId: String): Flow<List<ChatThread>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Session user mismatch" }
+        val path = "chats"
+        emitAll(
+            wrapFlow(
+                path = path,
+                uid = uid,
+                upstream = db.collection("chats")
+                    .whereArrayContains("memberUids", uid)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            ChatThread::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ).sortedWith(
+                            compareByDescending<ChatThread> { uid in it.pinnedBy }
+                                .thenByDescending { it.lastMessageAt ?: it.createdAt ?: Timestamp(0, 0) }
+                        )
+                    }
+            )
+        )
+    }
+
+    fun observeChat(userId: String, chatId: String): Flow<ChatThread?> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Session user mismatch" }
+        require(chatId.isNotBlank()) { "Chat ID required" }
+        val path = "chats/$chatId"
+        emitAll(
+            wrapFlow(
+                path = path,
+                uid = uid,
+                upstream = db.collection("chats").document(chatId)
+                    .snapshots()
+                    .map { snapshot ->
+                        if (snapshot.exists()) {
+                            snapshot.toObject(
+                                ChatThread::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )
+                        } else null
+                    }
+            )
+        )
+    }
+
+    fun observeMessages(userId: String, chatId: String): Flow<List<ChatMessage>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Session user mismatch" }
+        require(chatId.isNotBlank()) { "Chat ID required" }
+        val path = "chats/$chatId/messages"
+        emitAll(
+            wrapFlow(
+                path = path,
+                uid = uid,
+                upstream = db.collection("chats").document(chatId).collection("messages")
+                    .whereArrayContains("memberUids", uid)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            ChatMessage::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ).sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                    }
+            )
+        )
+    }
+
+    fun observeStatuses(userId: String): Flow<List<StatusUpdate>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Session user mismatch" }
+        val path = "statuses"
+        val cutoffMillis = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+        emitAll(
+            wrapFlow(
+                path = path,
+                uid = uid,
+                upstream = db.collection("statuses")
+                    .whereArrayContains("viewerUids", uid)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            StatusUpdate::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                            .filter { status ->
+                                val ts = status.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+                                ts >= cutoffMillis
+                            }
+                            .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    }
+            )
+        )
+    }
+
+    fun observeCalls(userId: String): Flow<List<CallRecord>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Session user mismatch" }
+        val path = "calls"
+        emitAll(
+            wrapFlow(
+                path = path,
+                uid = uid,
+                upstream = db.collection("calls")
+                    .whereArrayContains("memberUids", uid)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            CallRecord::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    }
+            )
+        )
+    }
+
+    // --- ACCOUNT & PROFILE ---
+
+    suspend fun ensureUserInitialized(): Result<UserProfile> {
+        val uid = auth.currentUser?.uid
+        val path = "users/${uid ?: "unauthenticated"}"
+        return try {
+            val currentUser = auth.currentUser ?: error("المستخدم غير مسجل الدخول")
+            val userRef = db.collection("users").document(currentUser.uid)
+            val existing = userRef.get().await()
+            if (existing.exists()) {
+                val profile = existing.toObject(
+                    UserProfile::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: UserProfile(uid = currentUser.uid)
+                userRef.update(
+                    mapOf(
+                        "online" to true,
+                        "lastSeen" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                if (profile.handle.isNotBlank()) {
+                    val handleRef = db.collection("handles").document(profile.handle)
+                    val handleSnap = handleRef.get().await()
+                    if (handleSnap.exists()) {
+                        handleRef.update(
+                            mapOf(
+                                "online" to true,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+                Result.success(profile.copy(online = true))
+            } else {
+                val rawName = currentUser.displayName?.trim()?.take(80)?.takeIf { it.isNotEmpty() }
+                    ?: currentUser.email?.substringBefore("@")?.take(80)?.takeIf { it.isNotEmpty() }
+                    ?: "مستخدم واتس شات"
+                val baseHandle = sanitizeHandle(
+                    currentUser.email?.substringBefore("@")
+                        ?: currentUser.displayName
+                        ?: "user"
+                )
+                val suffix = currentUser.uid.lowercase().replace(Regex("[^a-z0-9]"), "").take(4)
+                    .ifEmpty { "01" }
+                var candidateHandle = "${baseHandle.take(20)}_$suffix"
+                if (candidateHandle.length < 3) candidateHandle = "user_$suffix"
+                val handleCheck = db.collection("handles").document(candidateHandle).get().await()
+                if (handleCheck.exists() && handleCheck.getString("uid") != currentUser.uid) {
+                    candidateHandle = "u_${currentUser.uid.lowercase().replace(Regex("[^a-z0-9]"), "").take(16)}"
+                }
+                val photoUrl = currentUser.photoUrl?.toString()?.take(500)?.takeIf { it.isNotBlank() }
+                val email = currentUser.email?.take(150)?.takeIf { it.isNotBlank() }
+                val defaultAbout = "مرحباً! أستخدم واتس شات"
+
+                val userPayload = mutableMapOf<String, Any?>(
+                    "uid" to currentUser.uid,
+                    "displayName" to rawName,
+                    "email" to email,
+                    "handle" to candidateHandle,
+                    "about" to defaultAbout,
+                    "photoUrl" to photoUrl,
+                    "online" to true,
+                    "lastSeen" to FieldValue.serverTimestamp(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null } as Map<String, Any>
+
+                val handlePayload = mutableMapOf<String, Any?>(
+                    "uid" to currentUser.uid,
+                    "handle" to candidateHandle,
+                    "displayName" to rawName,
+                    "about" to defaultAbout,
+                    "photoUrl" to photoUrl,
+                    "online" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null } as Map<String, Any>
+
+                val batch = db.batch()
+                batch.set(userRef, userPayload)
+                batch.set(db.collection("handles").document(candidateHandle), handlePayload)
+                batch.commit().await()
+
+                Result.success(
+                    UserProfile(
+                        id = currentUser.uid,
+                        uid = currentUser.uid,
+                        displayName = rawName,
+                        email = email,
+                        handle = candidateHandle,
+                        about = defaultAbout,
+                        photoUrl = photoUrl,
+                        online = true
+                    )
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updatePresence(online: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val path = "users/$uid"
+        return try {
+            val userSnap = db.collection("users").document(uid).get().await()
+            if (userSnap.exists()) {
+                db.collection("users").document(uid).update(
+                    mapOf(
+                        "online" to online,
+                        "lastSeen" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                val handle = userSnap.getString("handle").orEmpty()
+                if (handle.isNotBlank()) {
+                    val handleRef = db.collection("handles").document(handle)
+                    if (handleRef.get().await().exists()) {
+                        handleRef.update(
+                            mapOf(
+                                "online" to online,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateProfile(
+        currentProfile: UserProfile,
+        displayName: String,
+        about: String,
+        requestedHandle: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+        val path = "users/${uid ?: "unauthenticated"}"
+        return try {
+            val activeUid = requireUserId()
+            val cleanName = displayName.trim().take(80)
+            require(cleanName.isNotEmpty()) { "الاسم لا يمكن أن يكون فارغاً" }
+            val cleanAbout = about.trim().take(160)
+            val cleanHandle = requestedHandle.trim().lowercase().removePrefix("@")
+            require(HANDLE_REGEX.matches(cleanHandle)) {
+                "المعرّف يجب أن يكون من 3 إلى 30 حرفاً إنجليزياً صغيراً أو أرقام أو _"
+            }
+
+            val userRef = db.collection("users").document(activeUid)
+            val oldHandle = currentProfile.handle
+            if (cleanHandle != oldHandle) {
+                val targetHandleRef = db.collection("handles").document(cleanHandle)
+                val targetSnap = targetHandleRef.get().await()
+                if (targetSnap.exists() && targetSnap.getString("uid") != activeUid) {
+                    return Result.failure(IllegalStateException("هذا المعرّف مستخدم بالفعل، اختر معرّفاً آخر"))
+                }
+                val newHandlePayload = mutableMapOf<String, Any?>(
+                    "uid" to activeUid,
+                    "handle" to cleanHandle,
+                    "displayName" to cleanName,
+                    "about" to cleanAbout,
+                    "photoUrl" to currentProfile.photoUrl?.take(500)?.takeIf { it.isNotBlank() },
+                    "online" to currentProfile.online,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null } as Map<String, Any>
+
+                val batch = db.batch()
+                batch.set(targetHandleRef, newHandlePayload)
+                if (oldHandle.isNotBlank()) {
+                    batch.delete(db.collection("handles").document(oldHandle))
+                }
+                batch.update(
+                    userRef,
+                    mapOf(
+                        "displayName" to cleanName,
+                        "about" to cleanAbout,
+                        "handle" to cleanHandle,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.commit().await()
+            } else {
+                val batch = db.batch()
+                batch.update(
+                    userRef,
+                    mapOf(
+                        "displayName" to cleanName,
+                        "about" to cleanAbout,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                if (oldHandle.isNotBlank()) {
+                    batch.update(
+                        db.collection("handles").document(oldHandle),
+                        mapOf(
+                            "displayName" to cleanName,
+                            "about" to cleanAbout,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- CONTACTS ---
+
+    suspend fun addContactByHandle(rawHandle: String): Result<Contact> {
+        val uid = auth.currentUser?.uid
+        val normalized = rawHandle.trim().lowercase().removePrefix("@")
+        val path = "handles/$normalized"
+        return try {
+            val activeUid = requireUserId()
+            require(HANDLE_REGEX.matches(normalized)) {
+                "أدخل معرّفاً صحيحاً (3 إلى 30 حرفاً إنجليزياً أو رقماً أو _)"
+            }
+            val snap = db.collection("handles").document(normalized).get().await()
+            if (!snap.exists()) {
+                return Result.failure(IllegalArgumentException("لم يتم العثور على مستخدم بالمعرّف @$normalized"))
+            }
+            val publicHandle = snap.toObject(
+                PublicHandle::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ) ?: return Result.failure(IllegalStateException("تعذر قراءة بيانات المستخدم"))
+
+            if (publicHandle.uid == activeUid) {
+                return Result.failure(IllegalArgumentException("هذا معرّفك الشخصي! استخدم 'راسل نفسك' لفتح ملاحظاتك."))
+            }
+
+            val contactRef = db.collection("users").document(activeUid)
+                .collection("contacts").document(publicHandle.uid)
+            val existingContact = contactRef.get().await()
+            if (existingContact.exists()) {
+                val updates = mutableMapOf<String, Any?>(
+                    "handle" to publicHandle.handle,
+                    "displayName" to publicHandle.displayName,
+                    "about" to publicHandle.about,
+                    "photoUrl" to publicHandle.photoUrl?.take(500)?.takeIf { it.isNotBlank() },
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null } as Map<String, Any>
+                contactRef.update(updates).await()
+            } else {
+                val payload = mutableMapOf<String, Any?>(
+                    "contactUid" to publicHandle.uid,
+                    "handle" to publicHandle.handle,
+                    "displayName" to publicHandle.displayName,
+                    "about" to publicHandle.about,
+                    "photoUrl" to publicHandle.photoUrl?.take(500)?.takeIf { it.isNotBlank() },
+                    "blocked" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null } as Map<String, Any>
+                contactRef.set(payload).await()
+            }
+
+            Result.success(
+                Contact(
+                    id = publicHandle.uid,
+                    contactUid = publicHandle.uid,
+                    handle = publicHandle.handle,
+                    displayName = publicHandle.displayName,
+                    about = publicHandle.about,
+                    photoUrl = publicHandle.photoUrl,
+                    blocked = false
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleBlockContact(contactId: String, blocked: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid
+        val path = "users/${uid ?: "unauthenticated"}/contacts/$contactId"
+        return try {
+            val activeUid = requireUserId()
+            require(contactId.isNotBlank()) { "Contact ID required" }
+            db.collection("users").document(activeUid)
+                .collection("contacts").document(contactId)
+                .update(
+                    mapOf(
+                        "blocked" to blocked,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- CHATS ---
+
+    suspend fun getOrCreateSelfChat(userProfile: UserProfile): Result<String> {
+        val uid = auth.currentUser?.uid
+        val chatId = "self_${uid ?: "unauthenticated"}"
+        val path = "chats/$chatId"
+        return try {
+            val activeUid = requireUserId()
+            val validChatId = "self_$activeUid"
+            val chatRef = db.collection("chats").document(validChatId)
+            val snap = chatRef.get().await()
+            if (!snap.exists()) {
+                val memberPhotos = userProfile.photoUrl?.takeIf { it.isNotBlank() }
+                    ?.let { mapOf(activeUid to it) } ?: emptyMap()
+                val payload = mapOf(
+                    "chatType" to "self",
+                    "title" to "ملاحظاتي الشخصية",
+                    "memberUids" to listOf(activeUid),
+                    "memberNames" to mapOf(activeUid to userProfile.displayName.ifBlank { "أنا" }),
+                    "memberPhotos" to memberPhotos,
+                    "createdBy" to activeUid,
+                    "lastMessageText" to "مساحتك الخاصة لحفظ الملاحظات والصور والروابط",
+                    "lastMessageSenderId" to activeUid,
+                    "lastMessageType" to "system",
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "unreadCounts" to mapOf(activeUid to 0L),
+                    "pinnedBy" to emptyList<String>(),
+                    "mutedBy" to emptyList<String>(),
+                    "archivedBy" to emptyList<String>(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                chatRef.set(payload).await()
+            }
+            Result.success(validChatId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getOrCreateDirectChat(
+        userProfile: UserProfile,
+        contact: Contact
+    ): Result<String> {
+        val uid = auth.currentUser?.uid ?: "unauthenticated"
+        val sorted = listOf(uid, contact.contactUid).sorted()
+        val chatId = "dm_${sorted[0]}_${sorted[1]}"
+        val path = "chats/$chatId"
+        return try {
+            val activeUid = requireUserId()
+            val pair = listOf(activeUid, contact.contactUid).sorted()
+            val deterministicId = "dm_${pair[0]}_${pair[1]}"
+            val chatRef = db.collection("chats").document(deterministicId)
+            val snap = chatRef.get().await()
+            if (!snap.exists()) {
+                val photos = buildMap {
+                    userProfile.photoUrl?.takeIf { it.isNotBlank() }?.let { put(activeUid, it) }
+                    contact.photoUrl?.takeIf { it.isNotBlank() }?.let { put(contact.contactUid, it) }
+                }
+                val payload = mapOf(
+                    "chatType" to "direct",
+                    "title" to "",
+                    "memberUids" to listOf(activeUid, contact.contactUid),
+                    "memberNames" to mapOf(
+                        activeUid to userProfile.displayName.ifBlank { "أنا" },
+                        contact.contactUid to contact.displayName
+                    ),
+                    "memberPhotos" to photos,
+                    "createdBy" to activeUid,
+                    "lastMessageText" to "بدأت المحادثة",
+                    "lastMessageSenderId" to activeUid,
+                    "lastMessageType" to "system",
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "unreadCounts" to mapOf(activeUid to 0L, contact.contactUid to 0L),
+                    "pinnedBy" to emptyList<String>(),
+                    "mutedBy" to emptyList<String>(),
+                    "archivedBy" to emptyList<String>(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                chatRef.set(payload).await()
+            }
+            Result.success(deterministicId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createGroupChat(
+        userProfile: UserProfile,
+        title: String,
+        selectedContacts: List<Contact>
+    ): Result<String> {
+        val path = "chats"
+        return try {
+            val activeUid = requireUserId()
+            val cleanTitle = title.trim().take(80)
+            require(cleanTitle.isNotEmpty()) { "أدخل اسم المجموعة" }
+
+            val memberUids = (listOf(activeUid) + selectedContacts.map { it.contactUid })
+                .distinct()
+                .take(25)
+            val memberNames = buildMap {
+                put(activeUid, userProfile.displayName.ifBlank { "أنا" })
+                selectedContacts.forEach { put(it.contactUid, it.displayName) }
+            }
+            val memberPhotos = buildMap {
+                userProfile.photoUrl?.takeIf { it.isNotBlank() }?.let { put(activeUid, it) }
+                selectedContacts.forEach { c ->
+                    c.photoUrl?.takeIf { it.isNotBlank() }?.let { put(c.contactUid, it) }
+                }
+            }
+            val unreadCounts = memberUids.associateWith { 0L }
+            val docRef = db.collection("chats").document()
+            val payload = mapOf(
+                "chatType" to "group",
+                "title" to cleanTitle,
+                "memberUids" to memberUids,
+                "memberNames" to memberNames,
+                "memberPhotos" to memberPhotos,
+                "createdBy" to activeUid,
+                "lastMessageText" to "أنشأ ${userProfile.displayName} المجموعة",
+                "lastMessageSenderId" to activeUid,
+                "lastMessageType" to "system",
+                "lastMessageAt" to FieldValue.serverTimestamp(),
+                "unreadCounts" to unreadCounts,
+                "pinnedBy" to emptyList<String>(),
+                "mutedBy" to emptyList<String>(),
+                "archivedBy" to emptyList<String>(),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.set(payload).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleChatFlag(
+        chat: ChatThread,
+        field: String,
+        enabled: Boolean
+    ): Result<Unit> {
+        val path = "chats/${chat.id}"
+        return try {
+            val uid = requireUserId()
+            require(field in setOf("pinnedBy", "mutedBy", "archivedBy"))
+            val currentList = when (field) {
+                "pinnedBy" -> chat.pinnedBy
+                "mutedBy" -> chat.mutedBy
+                else -> chat.archivedBy
+            }
+            val updated = if (enabled) {
+                (currentList + uid).distinct().take(25)
+            } else {
+                currentList.filter { it != uid }
+            }
+            db.collection("chats").document(chat.id).update(
+                mapOf(
+                    field to updated,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markChatRead(chat: ChatThread, messages: List<ChatMessage>): Result<Unit> {
+        val path = "chats/${chat.id}"
+        return try {
+            val uid = requireUserId()
+            val needsChatReset = chat.unreadCountFor(uid) > 0
+            val unreadMessages = messages.filter { it.senderId != uid && uid !in it.readBy }.takeLast(20)
+            if (!needsChatReset && unreadMessages.isEmpty()) return Result.success(Unit)
+
+            val batch = db.batch()
+            if (needsChatReset) {
+                val updatedCounts = chat.unreadCounts.toMutableMap()
+                updatedCounts[uid] = 0L
+                batch.update(
+                    db.collection("chats").document(chat.id),
+                    mapOf(
+                        "unreadCounts" to updatedCounts,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            unreadMessages.forEach { msg ->
+                val newReadBy = (msg.readBy + uid).distinct().take(25)
+                batch.update(
+                    db.collection("chats").document(chat.id)
+                        .collection("messages").document(msg.id),
+                    mapOf(
+                        "readBy" to newReadBy,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- MESSAGES ---
+
+    suspend fun sendMessage(
+        chat: ChatThread,
+        senderName: String,
+        text: String,
+        imageBase64: String? = null,
+        replyTo: ChatMessage? = null
+    ): Result<Unit> {
+        val path = "chats/${chat.id}/messages"
+        return try {
+            val uid = requireUserId()
+            val cleanText = text.trim().take(4000)
+            val cleanImage = imageBase64?.takeIf { it.isNotBlank() && it.length <= 120000 }
+            require(cleanText.isNotEmpty() || cleanImage != null) { "الرسالة فارغة" }
+
+            val messageType = if (cleanImage != null) "image" else "text"
+            val previewText = when {
+                cleanImage != null && cleanText.isNotEmpty() -> "📷 $cleanText"
+                cleanImage != null -> "📷 صورة"
+                else -> cleanText
+            }.take(500)
+
+            val msgRef = db.collection("chats").document(chat.id).collection("messages").document()
+            val msgPayload = mutableMapOf<String, Any?>(
+                "chatId" to chat.id,
+                "senderId" to uid,
+                "senderName" to senderName.trim().take(80).ifEmpty { "أنا" },
+                "memberUids" to chat.memberUids,
+                "messageType" to messageType,
+                "text" to cleanText,
+                "imageBase64" to cleanImage,
+                "replyToMessageId" to replyTo?.id?.take(128),
+                "replyToSenderName" to replyTo?.senderName?.take(80),
+                "replyToText" to replyTo?.let {
+                    if (it.deleted) "تم حذف هذه الرسالة"
+                    else if (it.text.isNotBlank()) it.text.take(300)
+                    else "📷 صورة"
+                },
+                "reactions" to emptyMap<String, String>(),
+                "readBy" to listOf(uid),
+                "starredBy" to emptyList<String>(),
+                "deleted" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null } as Map<String, Any>
+
+            val updatedUnread = chat.memberUids.associateWith { memberId ->
+                if (memberId == uid) 0L else (chat.unreadCountFor(memberId) + 1L)
+            }
+
+            val batch = db.batch()
+            batch.set(msgRef, msgPayload)
+            batch.update(
+                db.collection("chats").document(chat.id),
+                mapOf(
+                    "lastMessageText" to previewText,
+                    "lastMessageSenderId" to uid,
+                    "lastMessageType" to messageType,
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "unreadCounts" to updatedUnread,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleReaction(chatId: String, message: ChatMessage, emoji: String): Result<Unit> {
+        val path = "chats/$chatId/messages/${message.id}"
+        return try {
+            val uid = requireUserId()
+            val updated = message.reactions.toMutableMap()
+            if (updated[uid] == emoji) updated.remove(uid) else updated[uid] = emoji
+            db.collection("chats").document(chatId)
+                .collection("messages").document(message.id)
+                .update(
+                    mapOf(
+                        "reactions" to updated,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleStarMessage(chatId: String, message: ChatMessage): Result<Unit> {
+        val path = "chats/$chatId/messages/${message.id}"
+        return try {
+            val uid = requireUserId()
+            val updated = if (uid in message.starredBy) {
+                message.starredBy.filter { it != uid }
+            } else {
+                (message.starredBy + uid).distinct().take(25)
+            }
+            db.collection("chats").document(chatId)
+                .collection("messages").document(message.id)
+                .update(
+                    mapOf(
+                        "starredBy" to updated,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteMessageForEveryone(chatId: String, message: ChatMessage): Result<Unit> {
+        val path = "chats/$chatId/messages/${message.id}"
+        return try {
+            val uid = requireUserId()
+            check(message.senderId == uid) { "يمكنك حذف رسائلك فقط" }
+            db.collection("chats").document(chatId)
+                .collection("messages").document(message.id)
+                .update(
+                    mapOf(
+                        "text" to "تم حذف هذه الرسالة",
+                        "deleted" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- STATUS UPDATES ---
+
+    suspend fun postStatus(
+        userProfile: UserProfile,
+        text: String,
+        backgroundColorHex: String,
+        contacts: List<Contact>
+    ): Result<Unit> {
+        val path = "statuses"
+        return try {
+            val uid = requireUserId()
+            val cleanText = text.trim().take(500)
+            require(cleanText.isNotEmpty()) { "أدخل نص الحالة" }
+            val viewerUids = (listOf(uid) + contacts.filter { !it.blocked }.map { it.contactUid })
+                .distinct()
+                .take(50)
+            val payload = mutableMapOf<String, Any?>(
+                "userId" to uid,
+                "authorName" to userProfile.displayName.trim().take(80).ifEmpty { "أنا" },
+                "authorPhotoUrl" to userProfile.photoUrl?.take(500)?.takeIf { it.isNotBlank() },
+                "text" to cleanText,
+                "backgroundColorHex" to backgroundColorHex,
+                "viewerUids" to viewerUids,
+                "seenBy" to listOf(uid),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null } as Map<String, Any>
+            db.collection("statuses").document().set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markStatusSeen(status: StatusUpdate): Result<Unit> {
+        val path = "statuses/${status.id}"
+        return try {
+            val uid = requireUserId()
+            if (uid in status.seenBy) return Result.success(Unit)
+            val updatedSeenBy = (status.seenBy + uid).distinct().take(50)
+            db.collection("statuses").document(status.id).update(
+                mapOf(
+                    "seenBy" to updatedSeenBy,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteStatus(statusId: String): Result<Unit> {
+        val path = "statuses/$statusId"
+        return try {
+            requireUserId()
+            db.collection("statuses").document(statusId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- CALLS ---
+
+    suspend fun startCall(
+        callerProfile: UserProfile,
+        receiverUid: String,
+        receiverName: String,
+        callType: String
+    ): Result<CallRecord> {
+        val path = "calls"
+        return try {
+            val uid = requireUserId()
+            val cleanType = if (callType == "video") "video" else "voice"
+            val memberUids = listOf(uid, receiverUid).distinct().take(2)
+            val docRef = db.collection("calls").document()
+            val payload = mapOf(
+                "callerId" to uid,
+                "callerName" to callerProfile.displayName.trim().take(80).ifEmpty { "أنا" },
+                "receiverId" to receiverUid,
+                "receiverName" to receiverName.trim().take(80).ifEmpty { "مستخدم" },
+                "memberUids" to memberUids,
+                "callType" to cleanType,
+                "status" to "connected",
+                "durationSeconds" to 0L,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.set(payload).await()
+            Result.success(
+                CallRecord(
+                    id = docRef.id,
+                    callerId = uid,
+                    callerName = callerProfile.displayName,
+                    receiverId = receiverUid,
+                    receiverName = receiverName,
+                    memberUids = memberUids,
+                    callType = cleanType,
+                    status = "connected",
+                    durationSeconds = 0L
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun endCall(callId: String, durationSeconds: Long): Result<Unit> {
+        val path = "calls/$callId"
+        return try {
+            requireUserId()
+            val safeDuration = durationSeconds.coerceIn(0L, 86400L)
+            db.collection("calls").document(callId).update(
+                mapOf(
+                    "status" to "ended",
+                    "durationSeconds" to safeDuration,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCall(callId: String): Result<Unit> {
+        val path = "calls/$callId"
+        return try {
+            requireUserId()
+            db.collection("calls").document(callId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    private fun sanitizeHandle(raw: String): String {
+        val cleaned = raw.lowercase().replace(Regex("[^a-z0-9_]"), "_").trim('_')
+        return cleaned.ifEmpty { "user" }
+    }
+
+    companion object {
+        private val HANDLE_REGEX = Regex("^[a-z0-9_]{3,30}$")
+    }
+}

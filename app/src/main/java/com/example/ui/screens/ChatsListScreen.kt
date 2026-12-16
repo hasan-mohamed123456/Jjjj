@@ -1,0 +1,562 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Unarchive
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.model.ChatThread
+import com.example.data.model.UiState
+import com.example.data.model.UserProfile
+import com.example.ui.components.MessageStatusTicks
+import com.example.ui.components.UnreadCountBadge
+import com.example.ui.components.UserAvatar
+import com.example.ui.components.formatChatTimestamp
+import com.example.ui.theme.LocalWatsChatColors
+import com.example.ui.viewmodel.ChatFilter
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatsListScreen(
+    currentUserId: String,
+    userProfileState: UiState<UserProfile?>,
+    chatsState: UiState<List<ChatThread>>,
+    onOpenChat: (String) -> Unit,
+    onOpenSelfChat: () -> Unit,
+    onOpenNewChatSheet: () -> Unit,
+    onOpenNewGroupSheet: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onTogglePin: (ChatThread) -> Unit,
+    onToggleMute: (ChatThread) -> Unit,
+    onToggleArchive: (ChatThread) -> Unit
+) {
+    val watsColors = LocalWatsChatColors.current
+    var searchExpanded by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedFilter by remember { mutableStateOf(ChatFilter.ALL) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var selectedChatForActions by remember { mutableStateOf<ChatThread?>(null) }
+
+    val profile = (userProfileState as? UiState.Success)?.data
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        TopAppBar(
+            title = {
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = watsColors.onTopBar
+                )
+            },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = watsColors.topBarContainer
+            ),
+            actions = {
+                IconButton(
+                    onClick = {
+                        searchExpanded = !searchExpanded
+                        if (!searchExpanded) searchQuery = ""
+                    },
+                    modifier = Modifier.testTag("chats_search_toggle")
+                ) {
+                    Icon(
+                        imageVector = if (searchExpanded) Icons.Filled.Close else Icons.Filled.Search,
+                        contentDescription = "بحث"
+                    )
+                }
+                Box {
+                    IconButton(
+                        onClick = { showOverflowMenu = true },
+                        modifier = Modifier.testTag("chats_overflow_menu")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = "المزيد"
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showOverflowMenu,
+                        onDismissRequest = { showOverflowMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("مجموعة جديدة") },
+                            leadingIcon = { Icon(Icons.Filled.GroupAdd, contentDescription = null) },
+                            onClick = {
+                                showOverflowMenu = false
+                                onOpenNewGroupSheet()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("راسل نفسك (ملاحظاتي)") },
+                            leadingIcon = { Icon(Icons.Filled.Bookmark, contentDescription = null) },
+                            onClick = {
+                                showOverflowMenu = false
+                                onOpenSelfChat()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("إضافة جهة اتصال بالمعرّف") },
+                            leadingIcon = { Icon(Icons.Filled.PersonAdd, contentDescription = null) },
+                            onClick = {
+                                showOverflowMenu = false
+                                onOpenNewChatSheet()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("الإعدادات والملف الشخصي") },
+                            onClick = {
+                                showOverflowMenu = false
+                                onOpenSettings()
+                            }
+                        )
+                    }
+                }
+            }
+        )
+
+        AnimatedVisibility(visible = searchExpanded) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text(stringResource(R.string.search_chats_hint)) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Filled.Close, contentDescription = "مسح البحث")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .testTag("chats_search_input")
+            )
+        }
+
+        // Filter Chips
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ChatFilter.entries.forEach { filter ->
+                val isSelected = selectedFilter == filter
+                FilterChip(
+                    selected = isSelected,
+                    onClick = { selectedFilter = filter },
+                    label = {
+                        Text(
+                            text = filter.labelAr,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    },
+                    shape = RoundedCornerShape(20.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
+                    modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}")
+                )
+            }
+        }
+
+        HorizontalDivider(color = watsColors.divider, thickness = 0.7.dp)
+
+        // Handle Banner for quick sharing
+        if (profile != null && profile.handle.isNotBlank()) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "معرّفك الخاص: @${profile.handle}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "شارك هذا المعرّف ليتمكن أصدقاؤك من إضافتك ومراسلتك فوراً",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        when (chatsState) {
+            is UiState.Loading -> {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                }
+            }
+            is UiState.Error -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = chatsState.message,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+            is UiState.Success -> {
+                val filteredChats = remember(chatsState.data, selectedFilter, searchQuery, currentUserId) {
+                    chatsState.data.filter { chat ->
+                        val isArchived = currentUserId in chat.archivedBy
+                        val matchesTab = when (selectedFilter) {
+                            ChatFilter.ALL -> !isArchived
+                            ChatFilter.UNREAD -> !isArchived && chat.unreadCountFor(currentUserId) > 0
+                            ChatFilter.GROUPS -> !isArchived && chat.chatType == "group"
+                            ChatFilter.ARCHIVED -> isArchived
+                        }
+                        val title = chat.resolveTitle(currentUserId)
+                        val q = searchQuery.trim().lowercase()
+                        val matchesQuery = q.isEmpty() ||
+                            title.lowercase().contains(q) ||
+                            chat.lastMessageText.lowercase().contains(q)
+                        matchesTab && matchesQuery
+                    }
+                }
+
+                if (filteredChats.isEmpty()) {
+                    EmptyChatsView(
+                        isFilterActive = selectedFilter != ChatFilter.ALL || searchQuery.isNotBlank(),
+                        onOpenSelfChat = onOpenSelfChat,
+                        onOpenNewChat = onOpenNewChatSheet
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 88.dp)
+                    ) {
+                        items(filteredChats, key = { it.id }) { chat ->
+                            ChatThreadRow(
+                                chat = chat,
+                                currentUserId = currentUserId,
+                                onClick = { onOpenChat(chat.id) },
+                                onLongClick = { selectedChatForActions = chat }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    selectedChatForActions?.let { chat ->
+        val isPinned = currentUserId in chat.pinnedBy
+        val isMuted = currentUserId in chat.mutedBy
+        val isArchived = currentUserId in chat.archivedBy
+        ModalBottomSheet(onDismissRequest = { selectedChatForActions = null }) {
+            Column(modifier = Modifier.padding(bottom = 24.dp)) {
+                Text(
+                    text = chat.resolveTitle(currentUserId),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+                HorizontalDivider(color = watsColors.divider)
+                ListItem(
+                    headlineContent = { Text(if (isPinned) "إلغاء التثبيت" else "تثبيت المحادثة") },
+                    leadingContent = { Icon(Icons.Filled.PushPin, contentDescription = null) },
+                    modifier = Modifier.clickable(
+                        onClick = {
+                            onTogglePin(chat)
+                            selectedChatForActions = null
+                        }
+                    )
+                )
+                ListItem(
+                    headlineContent = { Text(if (isMuted) "إلغاء كتم الإشعارات" else "كتم الإشعارات") },
+                    leadingContent = { Icon(Icons.Filled.NotificationsOff, contentDescription = null) },
+                    modifier = Modifier.clickable(
+                        onClick = {
+                            onToggleMute(chat)
+                            selectedChatForActions = null
+                        }
+                    )
+                )
+                ListItem(
+                    headlineContent = { Text(if (isArchived) "إلغاء الأرشفة" else "أرشفة المحادثة") },
+                    leadingContent = {
+                        Icon(
+                            if (isArchived) Icons.Filled.Unarchive else Icons.Filled.Archive,
+                            contentDescription = null
+                        )
+                    },
+                    modifier = Modifier.clickable(
+                        onClick = {
+                            onToggleArchive(chat)
+                            selectedChatForActions = null
+                        }
+                    )
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ChatThreadRow(
+    chat: ChatThread,
+    currentUserId: String,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val watsColors = LocalWatsChatColors.current
+    val title = chat.resolveTitle(currentUserId)
+    val photoUrl = chat.resolvePhotoUrl(currentUserId)
+    val unread = chat.unreadCountFor(currentUserId)
+    val isPinned = currentUserId in chat.pinnedBy
+    val isMuted = currentUserId in chat.mutedBy
+    val isSelf = chat.chatType == "self"
+    val isGroup = chat.chatType == "group"
+    val isSentByMe = chat.lastMessageSenderId == currentUserId && chat.lastMessageType != "system"
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .testTag("chat_row_${chat.id}"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        UserAvatar(
+            name = title,
+            photoUrl = photoUrl,
+            isGroup = isGroup,
+            isSelf = isSelf,
+            size = 54.dp
+        )
+
+        Spacer(modifier = Modifier.width(14.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = formatChatTimestamp(chat.lastMessageAt ?: chat.createdAt),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (unread > 0) watsColors.unreadBadge else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (unread > 0) FontWeight.SemiBold else FontWeight.Normal
+                )
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isSentByMe) {
+                    MessageStatusTicks(
+                        isRead = false,
+                        isDelivered = true,
+                        tintDefault = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
+                Text(
+                    text = chat.lastMessageText.ifBlank { "لا توجد رسائل بعد" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                if (isMuted) {
+                    Icon(
+                        imageVector = Icons.Filled.NotificationsOff,
+                        contentDescription = "مكتوم",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                if (isPinned) {
+                    Icon(
+                        imageVector = Icons.Filled.PushPin,
+                        contentDescription = "مثبت",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                UnreadCountBadge(count = unread)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyChatsView(
+    isFilterActive: Boolean,
+    onOpenSelfChat: () -> Unit,
+    onOpenNewChat: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(78.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.Chat,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(36.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(18.dp))
+        Text(
+            text = if (isFilterActive) "لا توجد نتائج مطابقة" else stringResource(R.string.empty_chats_title),
+            style = MaterialTheme.typography.titleLarge,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = if (isFilterActive) "جرّب تغيير الفلتر أو البحث بكلمات أخرى." else stringResource(R.string.empty_chats_desc),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        if (!isFilterActive) {
+            Spacer(modifier = Modifier.height(24.dp))
+            Button(
+                onClick = onOpenSelfChat,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("empty_self_chat_button")
+            ) {
+                Icon(Icons.Filled.Bookmark, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.message_yourself))
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onOpenNewChat,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("empty_add_contact_button")
+            ) {
+                Icon(Icons.Filled.PersonAdd, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.add_by_handle))
+            }
+        }
+    }
+}

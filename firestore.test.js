@@ -1,0 +1,361 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const ALICE_UID = "alice_uid_123";
+const BOB_UID = "bob_uid_456";
+const EVE_UID = "eve_uid_789";
+
+const [emulatorHost, emulatorPortStr] = (
+  process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
+).split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+test("Unauthenticated user: denied on all collections", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("handles").doc("alice_1").get());
+  await assertFails(unauthDb.collection("chats").get());
+  await assertFails(unauthDb.collection("statuses").get());
+  await assertFails(unauthDb.collection("calls").get());
+});
+
+test("Users & PII isolation: owner can create/update/read, other user denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      displayName: "Alice",
+      email: "alice@example.com",
+      handle: "alice_1",
+      about: "مرحباً! أستخدم واتس شات",
+      online: true,
+      lastSeen: past,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Partial update succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      about: "متاح للدردشة",
+      online: false,
+      lastSeen: new Date(Date.now() - 1000),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Bob cannot read Alice's PII or modify her user doc
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).update({ displayName: "Hacked" })
+  );
+
+  // Ghost field & createdAt mutation rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      createdAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("Public handles: exact get allowed, owner writes only, unfiltered list denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    aliceDb.collection("handles").doc("alice_1").set({
+      uid: ALICE_UID,
+      handle: "alice_1",
+      displayName: "Alice",
+      about: "Hello",
+      online: true,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Bob can look up exact handle
+  await assertSucceeds(bobDb.collection("handles").doc("alice_1").get());
+  // Bob cannot scrape all handles
+  await assertFails(bobDb.collection("handles").get());
+  // Bob cannot overwrite Alice's handle
+  await assertFails(
+    bobDb.collection("handles").doc("alice_1").update({ displayName: "Fake" })
+  );
+  // Invalid handle format rejected
+  await assertFails(
+    bobDb.collection("handles").doc("Bad-Handle!").set({
+      uid: BOB_UID,
+      handle: "Bad-Handle!",
+      displayName: "Bob",
+      about: "",
+      online: true,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+});
+
+test("Contacts subcollection: owner-scoped list and create/update", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("contacts")
+      .doc(BOB_UID)
+      .set({
+        contactUid: BOB_UID,
+        handle: "bob_1",
+        displayName: "Bob",
+        about: "Hey",
+        blocked: false,
+        createdAt: past,
+        updatedAt: past,
+      })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("contacts").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("contacts").get()
+  );
+});
+
+test("Chats & Messages: member isolation, denormalized memberUids, queries, reactions, delete", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const eveDb = testEnv.authenticatedContext(EVE_UID).firestore();
+  const past = new Date(Date.now() - 5000);
+  const chatId = `dm_${ALICE_UID}_${BOB_UID}`;
+
+  // Non-existent chat get check succeeds with null snapshot (deterministic check)
+  await assertSucceeds(aliceDb.collection("chats").doc(chatId).get());
+
+  // Create chat matching Kotlin payload (NO @DocumentId `id` key)
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).set({
+      chatType: "direct",
+      title: "",
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      memberPhotos: {},
+      createdBy: ALICE_UID,
+      lastMessageText: "بدأت المحادثة",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageType: "system",
+      lastMessageAt: past,
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      pinnedBy: [],
+      mutedBy: [],
+      archivedBy: [],
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Filtered query matches Kotlin repository
+  await assertSucceeds(
+    aliceDb
+      .collection("chats")
+      .where("memberUids", "array-contains", ALICE_UID)
+      .get()
+  );
+  // Unfiltered list fails
+  await assertFails(aliceDb.collection("chats").get());
+  // Outsider Eve cannot read or write chat
+  await assertFails(eveDb.collection("chats").doc(chatId).get());
+
+  // Alice sends message
+  await assertSucceeds(
+    aliceDb
+      .collection("chats")
+      .doc(chatId)
+      .collection("messages")
+      .doc("msg_1")
+      .set({
+        chatId,
+        senderId: ALICE_UID,
+        senderName: "Alice",
+        memberUids: [ALICE_UID, BOB_UID],
+        messageType: "text",
+        text: "مرحباً بوب!",
+        reactions: {},
+        readBy: [ALICE_UID],
+        starredBy: [],
+        deleted: false,
+        createdAt: past,
+        updatedAt: past,
+      })
+  );
+
+  // Bob can query messages and add reaction/readBy
+  await assertSucceeds(
+    bobDb
+      .collection("chats")
+      .doc(chatId)
+      .collection("messages")
+      .where("memberUids", "array-contains", BOB_UID)
+      .get()
+  );
+  await assertSucceeds(
+    bobDb
+      .collection("chats")
+      .doc(chatId)
+      .collection("messages")
+      .doc("msg_1")
+      .update({
+        reactions: { [BOB_UID]: "❤️" },
+        readBy: [ALICE_UID, BOB_UID],
+        updatedAt: new Date(Date.now() - 1000),
+      })
+  );
+
+  // Bob CANNOT delete/edit Alice's message text
+  await assertFails(
+    bobDb
+      .collection("chats")
+      .doc(chatId)
+      .collection("messages")
+      .doc("msg_1")
+      .update({
+        text: "Tampered",
+        deleted: true,
+        updatedAt: new Date(Date.now() - 500),
+      })
+  );
+
+  // Eve cannot read or post messages
+  await assertFails(
+    eveDb
+      .collection("chats")
+      .doc(chatId)
+      .collection("messages")
+      .where("memberUids", "array-contains", ALICE_UID)
+      .get()
+  );
+});
+
+test("Statuses: viewerUids access control & seenBy update", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const eveDb = testEnv.authenticatedContext(EVE_UID).firestore();
+  const past = new Date(Date.now() - 3000);
+
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_1").set({
+      userId: ALICE_UID,
+      authorName: "Alice",
+      text: "صباح الخير!",
+      backgroundColorHex: "#008069",
+      viewerUids: [ALICE_UID, BOB_UID],
+      seenBy: [ALICE_UID],
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb
+      .collection("statuses")
+      .where("viewerUids", "array-contains", BOB_UID)
+      .get()
+  );
+  await assertSucceeds(
+    bobDb.collection("statuses").doc("st_1").update({
+      seenBy: [ALICE_UID, BOB_UID],
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(eveDb.collection("statuses").doc("st_1").get());
+  await assertFails(aliceDb.collection("statuses").get());
+});
+
+test("Calls: creation, active update, and terminal state locking", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const eveDb = testEnv.authenticatedContext(EVE_UID).firestore();
+  const past = new Date(Date.now() - 3000);
+
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_1").set({
+      callerId: ALICE_UID,
+      callerName: "Alice",
+      receiverId: BOB_UID,
+      receiverName: "Bob",
+      memberUids: [ALICE_UID, BOB_UID],
+      callType: "voice",
+      status: "connected",
+      durationSeconds: 0,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb
+      .collection("calls")
+      .where("memberUids", "array-contains", BOB_UID)
+      .get()
+  );
+  await assertFails(eveDb.collection("calls").doc("call_1").get());
+
+  // End call
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_1").update({
+      status: "ended",
+      durationSeconds: 42,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Terminal state locking: cannot update after ended
+  await assertFails(
+    aliceDb.collection("calls").doc("call_1").update({
+      status: "connected",
+      durationSeconds: 99,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});

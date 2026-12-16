@@ -1,0 +1,295 @@
+package com.example.ui.components
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.example.ui.theme.LocalWatsChatColors
+import com.google.firebase.Timestamp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
+
+private val AvatarGradients = listOf(
+    listOf(Color(0xFF00A884), Color(0xFF008069)),
+    listOf(Color(0xFF2563EB), Color(0xFF1D4ED8)),
+    listOf(Color(0xFFD97706), Color(0xFFB45309)),
+    listOf(Color(0xFF7C3AED), Color(0xFF5B21B6)),
+    listOf(Color(0xFFDB2777), Color(0xFF9D174D)),
+    listOf(Color(0xFF0891B2), Color(0xFF0E7490))
+)
+
+@Composable
+fun UserAvatar(
+    name: String,
+    photoUrl: String? = null,
+    isGroup: Boolean = false,
+    isSelf: Boolean = false,
+    isOnline: Boolean = false,
+    hasUnseenStatus: Boolean = false,
+    size: Dp = 50.dp,
+    modifier: Modifier = Modifier
+) {
+    val watsColors = LocalWatsChatColors.current
+    val gradient = AvatarGradients[abs(name.hashCode()) % AvatarGradients.size]
+    val ringModifier = if (hasUnseenStatus) {
+        Modifier
+            .border(2.5.dp, MaterialTheme.colorScheme.secondary, CircleShape)
+            .padding(3.dp)
+    } else {
+        Modifier
+    }
+
+    Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(ringModifier)
+                .clip(CircleShape)
+                .background(Brush.linearGradient(gradient)),
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                isSelf -> {
+                    Icon(
+                        imageVector = Icons.Filled.Bookmark,
+                        contentDescription = name,
+                        tint = Color.White,
+                        modifier = Modifier.size(size * 0.48f)
+                    )
+                }
+                isGroup -> {
+                    Icon(
+                        imageVector = Icons.Filled.Group,
+                        contentDescription = name,
+                        tint = Color.White,
+                        modifier = Modifier.size(size * 0.5f)
+                    )
+                }
+                !photoUrl.isNullOrBlank() -> {
+                    AsyncImage(
+                        model = photoUrl,
+                        contentDescription = name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                else -> {
+                    val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "؟"
+                    Text(
+                        text = initial,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = (size.value * 0.38f).sp
+                    )
+                }
+            }
+        }
+
+        if (isOnline && !isGroup && !isSelf) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = (-1).dp, y = (-1).dp)
+                    .size(13.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.background)
+                    .padding(2.dp)
+                    .clip(CircleShape)
+                    .background(watsColors.unreadBadge)
+            )
+        }
+    }
+}
+
+@Composable
+fun ChatWallpaperBackground(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val watsColors = LocalWatsChatColors.current
+    val patternColor = watsColors.onBubble.copy(alpha = 0.045f)
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(watsColors.chatWallpaper)
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val step = 96.dp.toPx()
+            val stroke = Stroke(width = 1.4.dp.toPx())
+            var y = 24.dp.toPx()
+            var row = 0
+            while (y < size.height + step) {
+                var x = if (row % 2 == 0) 24.dp.toPx() else 72.dp.toPx()
+                while (x < size.width + step) {
+                    drawCircle(
+                        color = patternColor,
+                        radius = 12.dp.toPx(),
+                        center = Offset(x, y),
+                        style = stroke
+                    )
+                    drawLine(
+                        color = patternColor,
+                        start = Offset(x + 28.dp.toPx(), y - 8.dp.toPx()),
+                        end = Offset(x + 42.dp.toPx(), y + 6.dp.toPx()),
+                        strokeWidth = 1.4.dp.toPx()
+                    )
+                    drawCircle(
+                        color = patternColor,
+                        radius = 3.dp.toPx(),
+                        center = Offset(x + 18.dp.toPx(), y + 26.dp.toPx())
+                    )
+                    x += step
+                }
+                y += step * 0.85f
+                row++
+            }
+        }
+        content()
+    }
+}
+
+@Composable
+fun MessageStatusTicks(
+    isRead: Boolean,
+    isDelivered: Boolean,
+    tintDefault: Color,
+    modifier: Modifier = Modifier
+) {
+    val watsColors = LocalWatsChatColors.current
+    val icon = if (isRead || isDelivered) Icons.Filled.DoneAll else Icons.Filled.Check
+    val tint = if (isRead) watsColors.readTick else tintDefault
+    Icon(
+        imageVector = icon,
+        contentDescription = if (isRead) "تمت القراءة" else "تم الإرسال",
+        tint = tint,
+        modifier = modifier.size(16.dp)
+    )
+}
+
+@Composable
+fun UnreadCountBadge(count: Int, modifier: Modifier = Modifier) {
+    if (count <= 0) return
+    val watsColors = LocalWatsChatColors.current
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(watsColors.unreadBadge)
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = if (count > 99) "+99" else count.toString(),
+            color = watsColors.onUnreadBadge,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+fun formatChatTimestamp(timestamp: Timestamp?): String {
+    val date = timestamp?.toDate() ?: return ""
+    val now = Calendar.getInstance()
+    val cal = Calendar.getInstance().apply { time = date }
+    val sameDay = now.get(Calendar.YEAR) == cal.get(Calendar.YEAR) &&
+        now.get(Calendar.DAY_OF_YEAR) == cal.get(Calendar.DAY_OF_YEAR)
+    if (sameDay) {
+        return SimpleDateFormat("h:mm a", Locale("ar")).format(date)
+    }
+    now.add(Calendar.DAY_OF_YEAR, -1)
+    val yesterday = now.get(Calendar.YEAR) == cal.get(Calendar.YEAR) &&
+        now.get(Calendar.DAY_OF_YEAR) == cal.get(Calendar.DAY_OF_YEAR)
+    if (yesterday) return "أمس"
+    return SimpleDateFormat("d/M/yy", Locale.US).format(date)
+}
+
+fun formatMessageTime(timestamp: Timestamp?): String {
+    val date = timestamp?.toDate() ?: Date()
+    return SimpleDateFormat("h:mm a", Locale("ar")).format(date)
+}
+
+fun formatDuration(seconds: Long): String {
+    val mins = seconds / 60
+    val secs = seconds % 60
+    return String.format(Locale.US, "%02d:%02d", mins, secs)
+}
+
+suspend fun compressUriToBase64(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
+    try {
+        val resolver = context.contentResolver
+        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return@withContext null
+        val original = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@withContext null
+        val maxDim = 480
+        val ratio = minOf(maxDim.toFloat() / original.width, maxDim.toFloat() / original.height, 1f)
+        val targetW = (original.width * ratio).toInt().coerceAtLeast(1)
+        val targetH = (original.height * ratio).toInt().coerceAtLeast(1)
+        val scaled = if (targetW != original.width || targetH != original.height) {
+            Bitmap.createScaledBitmap(original, targetW, targetH, true)
+        } else original
+
+        var quality = 72
+        var encoded: String
+        do {
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            quality -= 12
+        } while (encoded.length > 95_000 && quality >= 24)
+
+        if (scaled != original) scaled.recycle()
+        original.recycle()
+        if (encoded.length <= 115_000) encoded else null
+    } catch (_: Exception) {
+        null
+    }
+}
+
+fun decodeBase64ToBitmap(base64: String): Bitmap? {
+    return try {
+        val bytes = Base64.decode(base64, Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    } catch (_: Exception) {
+        null
+    }
+}

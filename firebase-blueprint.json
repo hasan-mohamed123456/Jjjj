@@ -1,0 +1,167 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user's private profile with handle, status, and presence.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "Display name" },
+        "email": { "type": "string", "description": "User email (owner-only PII)" },
+        "handle": { "type": "string", "description": "Unique lowercase lookup handle" },
+        "about": { "type": "string", "description": "Status bio text" },
+        "photoUrl": { "type": "string", "description": "Optional avatar URL" },
+        "online": { "type": "boolean", "description": "Online presence flag" },
+        "lastSeen": { "type": "string", "format": "date-time", "description": "Server timestamp of last activity" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update" }
+      },
+      "required": ["uid", "displayName", "handle", "about", "online", "lastSeen", "createdAt", "updatedAt"]
+    },
+    "PublicHandle": {
+      "title": "PublicHandle",
+      "description": "Public handle lookup card containing no PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "handle": { "type": "string", "description": "Lowercase handle ID" },
+        "displayName": { "type": "string", "description": "Public display name" },
+        "about": { "type": "string", "description": "Public bio" },
+        "photoUrl": { "type": "string", "description": "Optional public photo URL" },
+        "online": { "type": "boolean", "description": "Public online status" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["uid", "handle", "displayName", "about", "online", "createdAt", "updatedAt"]
+    },
+    "Contact": {
+      "title": "Contact",
+      "description": "User's saved contact entry.",
+      "type": "object",
+      "properties": {
+        "contactUid": { "type": "string", "description": "Contact user UID" },
+        "handle": { "type": "string", "description": "Contact handle" },
+        "displayName": { "type": "string", "description": "Contact display name" },
+        "about": { "type": "string", "description": "Contact bio" },
+        "photoUrl": { "type": "string", "description": "Optional avatar URL" },
+        "blocked": { "type": "boolean", "description": "Blocked state" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["contactUid", "handle", "displayName", "about", "blocked", "createdAt", "updatedAt"]
+    },
+    "ChatThread": {
+      "title": "ChatThread",
+      "description": "Direct, self-notes, or group conversation thread.",
+      "type": "object",
+      "properties": {
+        "chatType": { "type": "string", "enum": ["direct", "self", "group"] },
+        "title": { "type": "string", "description": "Group or self-chat title" },
+        "memberUids": { "type": "array", "description": "List of participant UIDs (max 25)" },
+        "memberNames": { "type": "object", "description": "Map of UID to display name" },
+        "memberPhotos": { "type": "object", "description": "Map of UID to photo URL" },
+        "createdBy": { "type": "string", "description": "Creator UID" },
+        "lastMessageText": { "type": "string", "description": "Latest message preview" },
+        "lastMessageSenderId": { "type": "string", "description": "Sender UID of latest message" },
+        "lastMessageType": { "type": "string", "enum": ["text", "image", "call", "system"] },
+        "lastMessageAt": { "type": "string", "format": "date-time", "description": "Timestamp of latest message" },
+        "unreadCounts": { "type": "object", "description": "Map of UID to unread count" },
+        "pinnedBy": { "type": "array", "description": "UIDs who pinned this chat" },
+        "mutedBy": { "type": "array", "description": "UIDs who muted this chat" },
+        "archivedBy": { "type": "array", "description": "UIDs who archived this chat" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["chatType", "title", "memberUids", "memberNames", "createdBy", "lastMessageText", "lastMessageSenderId", "lastMessageType", "lastMessageAt", "unreadCounts", "pinnedBy", "mutedBy", "archivedBy", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Individual message inside a chat thread.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string", "description": "Parent chat ID" },
+        "senderId": { "type": "string", "description": "Sender UID" },
+        "senderName": { "type": "string", "description": "Sender display name" },
+        "memberUids": { "type": "array", "description": "Denormalized member UIDs from parent chat" },
+        "messageType": { "type": "string", "enum": ["text", "image", "call", "system"] },
+        "text": { "type": "string", "description": "Message body text" },
+        "imageBase64": { "type": "string", "description": "Optional compressed JPEG base64 thumbnail" },
+        "replyToMessageId": { "type": "string", "description": "Optional quoted message ID" },
+        "replyToSenderName": { "type": "string", "description": "Optional quoted sender name" },
+        "replyToText": { "type": "string", "description": "Optional quoted text snippet" },
+        "reactions": { "type": "object", "description": "Map of UID to reaction emoji" },
+        "readBy": { "type": "array", "description": "List of UIDs who read the message" },
+        "starredBy": { "type": "array", "description": "List of UIDs who starred the message" },
+        "deleted": { "type": "boolean", "description": "Soft-delete flag" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["chatId", "senderId", "senderName", "memberUids", "messageType", "text", "reactions", "readBy", "starredBy", "deleted", "createdAt", "updatedAt"]
+    },
+    "StatusUpdate": {
+      "title": "StatusUpdate",
+      "description": "24-hour status story shared with selected contacts.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Author UID" },
+        "authorName": { "type": "string", "description": "Author display name" },
+        "authorPhotoUrl": { "type": "string", "description": "Optional author photo URL" },
+        "text": { "type": "string", "description": "Status story text" },
+        "backgroundColorHex": { "type": "string", "description": "Hex background color" },
+        "viewerUids": { "type": "array", "description": "List of UIDs allowed to view" },
+        "seenBy": { "type": "array", "description": "List of UIDs who viewed" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "authorName", "text", "backgroundColorHex", "viewerUids", "seenBy", "createdAt", "updatedAt"]
+    },
+    "CallRecord": {
+      "title": "CallRecord",
+      "description": "Voice or video call signaling and log entry.",
+      "type": "object",
+      "properties": {
+        "callerId": { "type": "string", "description": "Caller UID" },
+        "callerName": { "type": "string", "description": "Caller display name" },
+        "receiverId": { "type": "string", "description": "Receiver UID" },
+        "receiverName": { "type": "string", "description": "Receiver display name" },
+        "memberUids": { "type": "array", "description": "Participant UIDs" },
+        "callType": { "type": "string", "enum": ["voice", "video"] },
+        "status": { "type": "string", "enum": ["ringing", "connected", "ended", "missed"] },
+        "durationSeconds": { "type": "integer", "description": "Duration in seconds" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["callerId", "callerName", "receiverId", "receiverName", "memberUids", "callType", "status", "durationSeconds", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles"
+    },
+    "/handles/{handleId}": {
+      "schema": { "$ref": "#/entities/PublicHandle" },
+      "description": "Public handle lookup cards without PII"
+    },
+    "/users/{userId}/contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/Contact" },
+      "description": "User saved contacts"
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/ChatThread" },
+      "description": "Direct, self, and group chat threads"
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages in a chat thread"
+    },
+    "/statuses/{statusId}": {
+      "schema": { "$ref": "#/entities/StatusUpdate" },
+      "description": "Status updates visible to viewerUids"
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallRecord" },
+      "description": "Voice and video call history and signaling"
+    }
+  }
+}
