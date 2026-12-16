@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "936300352734",
+    "project_id": "jjjjj-ac279",
+    "storage_bucket": "jjjjj-ac279.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:936300352734:android:d4746dffb590fb7afade4f",
+        "android_client_info": {
+          "package_name": "com.aistudio.watschat.kxmpzq"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "936300352734-9tnnl9s98bp8qtjp6lspe0a1adp095nc.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCQrrPC7E3ssL4DCDVaqqzQ3mVGAFnBgdQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "936300352734-9tnnl9s98bp8qtjp6lspe0a1adp095nc.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
