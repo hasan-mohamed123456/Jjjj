@@ -201,6 +201,7 @@ fun AuthScreen(
                 Button(
                     onClick = {
                         errorMessage = null
+                        isCheckingSession = false
                         isSigningIn = true
                         onGoogleSignInClicked(
                             context = context,
@@ -216,10 +217,11 @@ fun AuthScreen(
                             scope = scope,
                             onAuthCancelled = {
                                 isSigningIn = false
+                                errorMessage = "تم إلغاء تسجيل الدخول عبر Google. تأكد من وجود حساب Google مفعّل على الجهاز."
                             }
                         )
                     },
-                    enabled = !isSigningIn && !isCheckingSession,
+                    enabled = !isSigningIn,
                     shape = RoundedCornerShape(28.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -230,7 +232,7 @@ fun AuthScreen(
                         .height(56.dp)
                         .testTag("google_sign_in_button")
                 ) {
-                    if (isSigningIn || isCheckingSession) {
+                    if (isSigningIn) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(22.dp),
                             color = MaterialTheme.colorScheme.onPrimary,
@@ -238,7 +240,7 @@ fun AuthScreen(
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
-                            text = if (isCheckingSession) "جارٍ التحقق من الجلسة..." else "جارٍ تسجيل الدخول...",
+                            text = "جارٍ تسجيل الدخول...",
                             style = MaterialTheme.typography.labelLarge
                         )
                     } else {
