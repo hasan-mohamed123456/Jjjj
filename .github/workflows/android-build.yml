@@ -1,6 +1,3 @@
-
-
-
 name: Android Build (WatsChat)
 
 on:
@@ -50,13 +47,46 @@ jobs:
             echo "release_keys=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Restore Firebase configuration
+      - name: Restore Firebase configuration if valid
         if: steps.check_secrets.outputs.google_services == 'true'
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          mkdir -p app
-          printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          python3 -c '
+          import json, os, sys
+
+          raw = os.environ["GOOGLE_SERVICES_JSON"]
+          try:
+              data = json.loads(raw)
+          except Exception as e:
+              print(f"WARNING: GOOGLE_SERVICES_JSON secret is not valid JSON ({e}); keeping repo app/google-services.json")
+              sys.exit(0)
+
+          package = "com.aistudio.watschat.kxmpzq"
+          matching = [
+              c for c in data.get("client", [])
+              if c.get("client_info", {}).get("android_client_info", {}).get("package_name") == package
+          ]
+          has_android_sha = any(
+              o.get("client_type") == 1 and o.get("android_info", {}).get("certificate_hash")
+              for c in matching for o in c.get("oauth_client", [])
+          )
+          has_web_client = any(
+              o.get("client_type") == 3
+              for c in matching for o in c.get("oauth_client", [])
+          )
+
+          if matching and has_android_sha and has_web_client:
+              os.makedirs("app", exist_ok=True)
+              with open("app/google-services.json", "w") as out:
+                  out.write(raw)
+              print("Applied GOOGLE_SERVICES_JSON secret.")
+          elif not os.path.exists("app/google-services.json"):
+              print("ERROR: No valid app/google-services.json with Android SHA-1 and Web OAuth Client ID.")
+              sys.exit(1)
+          else:
+              print("WARNING: GOOGLE_SERVICES_JSON secret is missing Android SHA-1 (client_type 1); keeping repo app/google-services.json.")
+          '
 
       - name: Validate Firebase configuration
         run: |
@@ -83,14 +113,21 @@ jobs:
 
           assert matching, "Android package name does not match"
 
-          ids = [
+          web_ids = [
               c["client_id"]
               for app in matching
               for c in app.get("oauth_client", [])
               if c.get("client_type") == 3
           ]
+          assert web_ids, "Web OAuth Client ID (client_type 3) is missing"
 
-          assert ids, "Web OAuth Client ID is missing"
+          android_hashes = [
+              c.get("android_info", {}).get("certificate_hash")
+              for app in matching
+              for c in app.get("oauth_client", [])
+              if c.get("client_type") == 1
+          ]
+          assert any(android_hashes), "Android SHA-1 certificate_hash (client_type 1) is missing"
 
           print("Firebase configuration validated successfully")
           '
@@ -116,33 +153,8 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Clean Gradle cache and build
-        run: |
-          ./gradlew --stop
-          ./gradlew clean --no-build-cache
-
       - name: Run unit tests
-        run: |
-          ./gradlew --no-build-cache --rerun-tasks :app:testDebugUnitTest
-
-      - name: Inspect Google Services generated files
-        if: always()
-        run: |
-          echo "Searching for generated Firebase resources..."
-
-          if [ -d app/build ]; then
-            find app/build -type f -name "values.xml" \
-              -print -exec cat {} \; || true
-          else
-            echo "app/build directory does not exist"
-          fi
-
-          echo "Checking generated web client ID..."
-
-          grep -R --include="*.xml" \
-            "default_web_client_id" \
-            app/build/generated app/build/intermediates \
-            2>/dev/null || true
+        run: ./gradlew :app:testDebugUnitTest
 
       - name: Verify default web client ID
         run: |
@@ -155,8 +167,7 @@ jobs:
           fi
 
       - name: Build Debug APK
-        run: |
-          ./gradlew --no-build-cache :app:assembleDebug
+        run: ./gradlew :app:assembleDebug
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4

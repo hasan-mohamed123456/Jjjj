@@ -64,7 +64,6 @@ fun AuthScreen(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    var isCheckingSession by remember { mutableStateOf(true) }
     var isSigningIn by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -72,13 +71,8 @@ fun AuthScreen(
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
-            onAuthSuccess = {
-                isCheckingSession = false
-                onAuthSuccess()
-            },
-            onUnauthenticated = {
-                isCheckingSession = false
-            },
+            onAuthSuccess = onAuthSuccess,
+            onUnauthenticated = {},
             scope = scope
         )
     }
@@ -201,7 +195,6 @@ fun AuthScreen(
                 Button(
                     onClick = {
                         errorMessage = null
-                        isCheckingSession = false
                         isSigningIn = true
                         onGoogleSignInClicked(
                             context = context,
