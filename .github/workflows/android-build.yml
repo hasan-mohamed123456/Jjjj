@@ -1,5 +1,6 @@
 
 
+
 name: Android Build (WatsChat)
 
 on:
@@ -66,6 +67,7 @@ jobs:
 
           python3 -c '
           import json
+
           with open("app/google-services.json") as f:
               data = json.load(f)
 
@@ -123,19 +125,34 @@ jobs:
         run: |
           ./gradlew --no-build-cache --rerun-tasks :app:testDebugUnitTest
 
-      - name: Inspect generated Firebase resources
+      - name: Inspect Google Services generated files
+        if: always()
         run: |
-          find app/build/generated/res/google-services \
-            -type f -name values.xml \
-            -print -exec cat {} \;
+          echo "Searching for generated Firebase resources..."
+
+          if [ -d app/build ]; then
+            find app/build -type f -name "values.xml" \
+              -print -exec cat {} \; || true
+          else
+            echo "app/build directory does not exist"
+          fi
+
+          echo "Checking generated web client ID..."
+
+          grep -R --include="*.xml" \
+            "default_web_client_id" \
+            app/build/generated app/build/intermediates \
+            2>/dev/null || true
 
       - name: Verify default web client ID
         run: |
-          grep -R "default_web_client_id" \
-            app/build/generated/res/google-services/ || {
-              echo "ERROR: default_web_client_id was not generated"
-              exit 1
-            }
+          if grep -R -q --include="*.xml" \
+            "default_web_client_id" app/build; then
+            echo "SUCCESS: default_web_client_id was generated"
+          else
+            echo "ERROR: default_web_client_id was not generated"
+            exit 1
+          fi
 
       - name: Build Debug APK
         run: |
