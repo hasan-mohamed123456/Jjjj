@@ -80,12 +80,28 @@ jobs:
               os.makedirs("app", exist_ok=True)
               with open("app/google-services.json", "w") as out:
                   out.write(raw)
-              print("Applied GOOGLE_SERVICES_JSON secret.")
-          elif not os.path.exists("app/google-services.json"):
-              print("ERROR: No valid app/google-services.json with Android SHA-1 and Web OAuth Client ID.")
-              sys.exit(1)
+              proj_id = data.get("project_info", {}).get("project_id", "unknown")
+              print(f"Applied GOOGLE_SERVICES_JSON secret (project_id={proj_id}).")
+              if proj_id != "gen-lang-client-0605609563":
+                  print("WARNING: project_id differs from gen-lang-client-0605609563; ensure Firestore database ID in firebase_applet_config.xml matches this project.")
           else:
-              print("WARNING: GOOGLE_SERVICES_JSON secret is missing Android SHA-1 (client_type 1); keeping repo app/google-services.json.")
+              proj_id = data.get("project_info", {}).get("project_id", "unknown")
+              pkgs = [
+                  c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+                  for c in data.get("client", [])
+              ]
+              reason = (
+                  f"project_id={proj_id}, packages={pkgs}, "
+                  f"package_matched={bool(matching)}, "
+                  f"has_android_sha_client_type_1={has_android_sha}, "
+                  f"has_web_client_type_3={has_web_client}"
+              )
+              if not os.path.exists("app/google-services.json"):
+                  print(f"ERROR: GOOGLE_SERVICES_JSON secret is invalid/incomplete ({reason}) and app/google-services.json is not in repo.")
+                  print("Expected package_name=com.aistudio.watschat.kxmpzq with both client_type 1 (SHA-1: 3abce57167fa35c0c6dee8c63245e17f7b59005d) and client_type 3.")
+                  sys.exit(1)
+              else:
+                  print(f"WARNING: GOOGLE_SERVICES_JSON secret is incomplete ({reason}); keeping repo app/google-services.json.")
           '
 
       - name: Validate Firebase configuration
