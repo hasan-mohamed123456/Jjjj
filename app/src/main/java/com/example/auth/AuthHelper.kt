@@ -106,7 +106,20 @@ fun onGoogleSignInClicked(
         .build()
     scope.launch {
         try {
-            val cred = credentialManager.getCredential(activity, request).credential
+            val cred = try {
+                credentialManager.getCredential(activity, request).credential
+            } catch (noCred: NoCredentialException) {
+                Log.w("Auth", "GetSignInWithGoogleOption returned NoCredentialException; trying GetGoogleIdOption fallback", noCred)
+                val fallbackOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setServerClientId(clientId)
+                    .setAutoSelectEnabled(false)
+                    .build()
+                val fallbackRequest = GetCredentialRequest.Builder()
+                    .addCredentialOption(fallbackOption)
+                    .build()
+                credentialManager.getCredential(activity, fallbackRequest).credential
+            }
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
@@ -115,8 +128,17 @@ fun onGoogleSignInClicked(
                 onAuthError("نوع بيانات الاعتماد غير متوقع")
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google Sign-In cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            val detail = e.message.orEmpty()
+            Log.w("Auth", "Google Sign-In cancelled or dismissed: $detail", e)
+            when {
+                detail.contains("28444") || detail.contains("developer", ignoreCase = true) -> {
+                    onAuthError("بصمة التوقيع SHA-1 أو إعدادات OAuth في هذه النسخة غير مطابقة لإعدادات Firebase ($detail). استخدم نسخة app-debug.apk المرتبطة بالمشروع.")
+                }
+                detail.contains("blocked", ignoreCase = true) -> {
+                    onAuthError("تم إيقاف نافذة تسجيل الدخول مؤقتاً بسبب تكرار المحاولات الفاشلة. انتظر بضع دقائق أو امسح ذاكرة التخزين المؤقت لخدمات Google Play ثم أعد المحاولة.")
+                }
+                else -> onAuthCancelled()
+            }
         } catch (e: NoCredentialException) {
             Log.w("Auth", "No Google credentials available on device: ${e.message}", e)
             onAuthError("لا يوجد حساب Google مسجّل على هذا الجهاز. أضف حساب Google من إعدادات الجهاز ثم أعد المحاولة.")
