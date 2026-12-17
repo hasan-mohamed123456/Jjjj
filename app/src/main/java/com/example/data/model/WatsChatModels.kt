@@ -33,6 +33,31 @@ enum class SmartDndMode(val labelAr: String, val shortHintAr: String) {
     DEEP_SILENCE("وضع الصمت العميق", "تركيز كامل بدون أي مقاطعة")
 }
 
+enum class MoodAura(
+    val labelAr: String,
+    val emoji: String,
+    val hintAr: String,
+    val accentHex: Long
+) {
+    CLASSIC("مدار هادئ", "✨", "التوازن الكلاسيكي اليومي", 0xFF1D4ED8L),
+    FOCUS("تركيز عميق", "🌊", "منغمس في الإنجاز والإبداع", 0xFF0284C7L),
+    INSPIRED("إلهام وطاقة", "⚡", "أفكار متجددة وحماس", 0xFF38BDF8L),
+    NIGHT_OWL("سكون ليلي", "🌙", "أجواء ليلية دافئة", 0xFF6366F1L),
+    CELEBRATE("لحظة فرح", "🎉", "مشاركة البهجة مع الأصدقاء", 0xFFF59E0BL)
+}
+
+@Keep
+data class TimeCapsuleEntry(
+    val id: String = "",
+    val title: String = "",
+    val secretText: String = "",
+    val createdAtMillis: Long = 0L,
+    val unlockAtMillis: Long = 0L,
+    val sealedLabel: String = ""
+) {
+    fun isUnlocked(nowMillis: Long = System.currentTimeMillis()): Boolean = nowMillis >= unlockAtMillis
+}
+
 @Keep
 @IgnoreExtraProperties
 data class UserProfile(
@@ -42,7 +67,7 @@ data class UserProfile(
     val email: String? = null,
     val phoneNumber: String? = null,
     val handle: String = "",
-    val about: String = "مرحباً! أستخدم واتس غرام",
+    val about: String = "مرحباً! أستخدم مدار",
     val photoUrl: String? = null,
     val photoBase64: String? = null,
     val online: Boolean = true,

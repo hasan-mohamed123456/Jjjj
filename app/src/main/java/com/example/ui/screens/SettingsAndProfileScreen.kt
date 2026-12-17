@@ -679,7 +679,7 @@ fun SettingsAndProfileScreen(
             title = { Text("قفل التطبيق برمز PIN") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("أدخل رمزاً سرياً مكوناً من 4 أرقام لقفل واتس غرام عند الفتح:")
+                    Text("أدخل رمزاً سرياً مكوناً من 4 أرقام لقفل مدار عند الفتح:")
                     OutlinedTextField(
                         value = pinInput,
                         onValueChange = { ch ->

@@ -39,7 +39,7 @@ class ExampleRobolectricTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
 
-        assertEquals("واتس غرام", appName)
+        assertEquals("مدار", appName)
     }
 
     @Test
@@ -986,4 +986,128 @@ class ExampleRobolectricTest {
             val followed = ds.toggleFollowUser(me, "u_other", "علي", "ali_9").getOrThrow()
             assertTrue(followed)
         }
+
+    @Test
+    fun `theme preferences persists mood aura and time capsules`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = com.example.data.preferences.ThemePreferences(context)
+
+        prefs.setMoodAuraConfig(com.example.data.model.MoodAura.INSPIRED, "أبني ميزة جديدة")
+        assertEquals(com.example.data.model.MoodAura.INSPIRED, prefs.moodAura.first())
+        assertEquals("أبني ميزة جديدة", prefs.moodNote.first())
+
+        val cap = prefs.addTimeCapsule(
+            title = "هدف الأسبوع",
+            secretText = "إطلاق منصة مدار بنجاح",
+            durationMillis = 60_000L,
+            sealedLabel = "دقيقة"
+        )
+        val stored = prefs.timeCapsules.first()
+        assertTrue(stored.any { it.id == cap.id && it.title == "هدف الأسبوع" })
+        assertTrue(!cap.isUnlocked(cap.createdAtMillis + 5_000L))
+        assertTrue(cap.isUnlocked(cap.unlockAtMillis + 1_000L))
+
+        prefs.deleteTimeCapsule(cap.id)
+        val afterDelete = prefs.timeCapsules.first()
+        assertTrue(afterDelete.none { it.id == cap.id })
+    }
+
+    @Test
+    fun `doodle canvas exports non-empty valid jpeg base64`() {
+        val strokes = listOf(
+            com.example.ui.components.DoodleStroke(
+                points = listOf(
+                    androidx.compose.ui.geometry.Offset(20f, 20f),
+                    androidx.compose.ui.geometry.Offset(180f, 220f)
+                ),
+                colorArgb = 0xFF38BDF8.toInt(),
+                strokeWidthPx = 12f
+            )
+        )
+        val base64 = com.example.ui.components.renderDoodleToBase64(
+            strokes = strokes,
+            canvasWidth = 400f,
+            canvasHeight = 400f,
+            darkBoard = true
+        )
+        assertTrue(base64.isNotBlank())
+        val decoded = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+        assertTrue(decoded.isNotEmpty())
+        assertTrue(base64.length <= 130_000)
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp")
+    fun `social profile signature features mood aura digital pass and live audio lounge work interactively`() {
+        val me = UserProfile(uid = "u_me", displayName = "حسن", handle = "hasan_1", about = "أستكشف مدار")
+        var publishedPostText: String? = null
+
+        composeRule.setContent {
+            WatsChatTheme(darkTheme = true) {
+                com.example.ui.screens.SocialProfileScreen(
+                    currentUserId = "u_me",
+                    userProfile = me,
+                    postsState = UiState.Success(emptyList()),
+                    groupsState = UiState.Success(emptyList()),
+                    followsState = UiState.Success(emptyList()),
+                    availableChats = emptyList(),
+                    observeComments = { kotlinx.coroutines.flow.flowOf(emptyList()) },
+                    onCreatePost = { _, caption, _, _, _, _, _ -> publishedPostText = caption },
+                    onToggleReaction = { _, _ -> },
+                    onToggleSave = {},
+                    onAddComment = { _, _ -> },
+                    onShareToSection = { _, _ -> },
+                    onShareAsStory = {},
+                    onShareToChat = { _, _ -> },
+                    onDeletePost = {},
+                    onOpenSettings = {},
+                    moodAura = com.example.data.model.MoodAura.FOCUS,
+                    moodNote = "تركيز تام"
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("mood_aura_badge").assertIsDisplayed()
+        composeRule.onNodeWithTag("open_digital_pass_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("madar_digital_pass_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("share_pass_community_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(publishedPostText?.contains("بطاقتي الرقمية في منصة مدار") == true)
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp")
+    fun `live audio lounge toggles mic hand raise and publishes community invite`() {
+        val me = UserProfile(uid = "u_me", displayName = "حسن", handle = "hasan_1")
+        var invitedTopic: String? = null
+
+        composeRule.setContent {
+            WatsChatTheme(darkTheme = true) {
+                com.example.ui.components.LiveAudioLoungeDialog(
+                    userProfile = me,
+                    participantNames = listOf("أحمد", "سارة"),
+                    onPublishInvitePost = { topic -> invitedTopic = topic },
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("live_audio_lounge_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("الميكروفون مفتوح").assertIsDisplayed()
+        composeRule.onNodeWithTag("lounge_mic_toggle_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("مكتوم").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("lounge_raise_hand_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("اليد مرفوعة").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("lounge_react_🔥").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lounge_invite_community_button").performClick()
+        assertTrue(!invitedTopic.isNullOrBlank())
+    }
 }

@@ -10,6 +10,7 @@ import com.example.data.model.ChatThread
 import com.example.data.model.ChatWallpaperPreset
 import com.example.data.model.Contact
 import com.example.data.model.CustomSticker
+import com.example.data.model.MoodAura
 import com.example.data.model.SmartDndMode
 import com.example.data.model.SocialComment
 import com.example.data.model.SocialFollow
@@ -18,6 +19,7 @@ import com.example.data.model.SocialPost
 import com.example.data.model.SocialStory
 import com.example.data.model.StatusUpdate
 import com.example.data.model.ThemeMode
+import com.example.data.model.TimeCapsuleEntry
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.preferences.ThemePreferences
@@ -104,6 +106,15 @@ class MainViewModel(
 
     val vaultPasscode: StateFlow<String?> = themePreferences.vaultPasscode
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
+
+    val moodAura: StateFlow<MoodAura> = themePreferences.moodAura
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), MoodAura.CLASSIC)
+
+    val moodNote: StateFlow<String> = themePreferences.moodNote
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), "")
+
+    val timeCapsules: StateFlow<List<TimeCapsuleEntry>> = themePreferences.timeCapsules
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
 
     val userProfile: StateFlow<UiState<UserProfile?>> = repository.observeUserProfile(currentUserId)
         .toUiState("تعذر تحميل الملف الشخصي")
@@ -222,6 +233,27 @@ class MainViewModel(
         viewModelScope.launch {
             themePreferences.setVaultPasscode(pin)
             _events.tryEmit(if (pin.isNullOrBlank()) "تم إلغاء قفل صندوق المخفية" else "تم تعيين رمز صندوق الرسائل المخفية")
+        }
+    }
+
+    fun setMoodAura(aura: MoodAura, note: String) {
+        viewModelScope.launch {
+            themePreferences.setMoodAuraConfig(aura, note)
+            _events.tryEmit("تم تحديث هالة المزاج: ${aura.emoji} ${aura.labelAr}")
+        }
+    }
+
+    fun createTimeCapsule(title: String, secretText: String, durationMillis: Long, sealedLabel: String) {
+        viewModelScope.launch {
+            themePreferences.addTimeCapsule(title, secretText, durationMillis, sealedLabel)
+            _events.tryEmit("تم إغلاق كبسولة المستقبل بنجاح ⏳")
+        }
+    }
+
+    fun deleteTimeCapsule(capsuleId: String) {
+        viewModelScope.launch {
+            themePreferences.deleteTimeCapsule(capsuleId)
+            _events.tryEmit("تمت إزالة الكبسولة")
         }
     }
 

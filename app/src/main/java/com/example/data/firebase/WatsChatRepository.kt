@@ -258,7 +258,7 @@ class WatsChatRepository(
                 ) ?: UserProfile(uid = currentUser.uid)
                 val resolvedPhone = phone ?: profile.phoneNumber
                 val resolvedPhoto = pendingPhoto?.takeIf { it.length <= 65_000 } ?: profile.photoBase64
-                val resolvedName = pendingName?.take(80)?.takeIf { it.isNotBlank() && (profile.displayName == "مستخدم واتس شات" || profile.displayName == "مستخدم واتس غرام") }
+                val resolvedName = pendingName?.take(80)?.takeIf { it.isNotBlank() && (profile.displayName == "مستخدم واتس شات" || profile.displayName == "مستخدم واتس غرام" || profile.displayName == "مستخدم مدار") }
                     ?: profile.displayName
                 val updates = mutableMapOf<String, Any>(
                     "online" to true,
@@ -305,7 +305,7 @@ class WatsChatRepository(
                     ?: currentUser.displayName?.trim()?.take(80)?.takeIf { it.isNotEmpty() }
                     ?: currentUser.email?.substringBefore("@")?.take(80)?.takeIf { it.isNotEmpty() }
                     ?: phone?.take(30)?.takeIf { it.isNotEmpty() }
-                    ?: "مستخدم واتس غرام"
+                    ?: "مستخدم مدار"
                 val baseHandle = sanitizeHandle(
                     currentUser.email?.substringBefore("@")
                         ?: currentUser.displayName
@@ -324,7 +324,7 @@ class WatsChatRepository(
                 val photoUrl = currentUser.photoUrl?.toString()?.take(500)?.takeIf { it.isNotBlank() }
                 val photoBase64 = pendingPhoto?.takeIf { it.length <= 65_000 }
                 val email = currentUser.email?.take(150)?.takeIf { it.isNotBlank() }
-                val defaultAbout = "مرحباً! أستخدم واتس غرام"
+                val defaultAbout = "مرحباً! أستخدم مدار"
 
                 val userPayload = mutableMapOf<String, Any?>(
                     "uid" to currentUser.uid,

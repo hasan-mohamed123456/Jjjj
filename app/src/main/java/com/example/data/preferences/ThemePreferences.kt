@@ -9,8 +9,10 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.ChatWallpaperPreset
 import com.example.data.model.CustomSticker
+import com.example.data.model.MoodAura
 import com.example.data.model.SmartDndMode
 import com.example.data.model.ThemeMode
+import com.example.data.model.TimeCapsuleEntry
 import com.example.data.model.UserProfile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -51,6 +53,9 @@ class ThemePreferences(context: Context) {
         val SMART_DND_MODE = stringPreferencesKey("smart_dnd_mode")
         val SMART_DND_AUTO_REPLY = stringPreferencesKey("smart_dnd_auto_reply")
         val VAULT_PASSCODE = stringPreferencesKey("vault_passcode")
+        val MOOD_AURA = stringPreferencesKey("mood_aura")
+        val MOOD_NOTE = stringPreferencesKey("mood_note")
+        val TIME_CAPSULES_JSON = stringPreferencesKey("time_capsules_json")
     }
 
     val themeMode: Flow<ThemeMode> = appContext.watsChatDataStore.data.map { prefs ->
@@ -117,6 +122,19 @@ class ThemePreferences(context: Context) {
         prefs[Keys.VAULT_PASSCODE]?.takeIf { it.length == 4 }
     }
 
+    val moodAura: Flow<MoodAura> = appContext.watsChatDataStore.data.map { prefs ->
+        val raw = prefs[Keys.MOOD_AURA] ?: MoodAura.CLASSIC.name
+        MoodAura.entries.firstOrNull { it.name == raw } ?: MoodAura.CLASSIC
+    }
+
+    val moodNote: Flow<String> = appContext.watsChatDataStore.data.map { prefs ->
+        prefs[Keys.MOOD_NOTE].orEmpty()
+    }
+
+    val timeCapsules: Flow<List<TimeCapsuleEntry>> = appContext.watsChatDataStore.data.map { prefs ->
+        decodeTimeCapsules(prefs[Keys.TIME_CAPSULES_JSON].orEmpty())
+    }
+
     suspend fun setThemeMode(mode: ThemeMode) {
         appContext.watsChatDataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
@@ -179,6 +197,44 @@ class ThemePreferences(context: Context) {
             } else {
                 it.remove(Keys.VAULT_PASSCODE)
             }
+        }
+    }
+
+    suspend fun setMoodAuraConfig(aura: MoodAura, note: String) {
+        appContext.watsChatDataStore.edit {
+            it[Keys.MOOD_AURA] = aura.name
+            val clean = note.trim().take(80)
+            if (clean.isNotBlank()) it[Keys.MOOD_NOTE] = clean else it.remove(Keys.MOOD_NOTE)
+        }
+    }
+
+    suspend fun addTimeCapsule(
+        title: String,
+        secretText: String,
+        durationMillis: Long,
+        sealedLabel: String
+    ): TimeCapsuleEntry {
+        val now = System.currentTimeMillis()
+        val entry = TimeCapsuleEntry(
+            id = "cap_${UUID.randomUUID().toString().take(8)}",
+            title = title.trim().take(80),
+            secretText = secretText.trim().take(600),
+            createdAtMillis = now,
+            unlockAtMillis = now + durationMillis.coerceAtLeast(10_000L),
+            sealedLabel = sealedLabel
+        )
+        appContext.watsChatDataStore.edit { prefs ->
+            val current = decodeTimeCapsules(prefs[Keys.TIME_CAPSULES_JSON].orEmpty())
+            val updated = (listOf(entry) + current).take(30)
+            prefs[Keys.TIME_CAPSULES_JSON] = encodeTimeCapsules(updated)
+        }
+        return entry
+    }
+
+    suspend fun deleteTimeCapsule(capsuleId: String) {
+        appContext.watsChatDataStore.edit { prefs ->
+            val current = decodeTimeCapsules(prefs[Keys.TIME_CAPSULES_JSON].orEmpty())
+            prefs[Keys.TIME_CAPSULES_JSON] = encodeTimeCapsules(current.filterNot { it.id == capsuleId })
         }
     }
 
@@ -380,11 +436,11 @@ class ThemePreferences(context: Context) {
         UserProfile(
             id = json.optString("id").ifBlank { uid },
             uid = uid,
-            displayName = json.optString("displayName").ifBlank { "مستخدم واتس غرام" },
+            displayName = json.optString("displayName").ifBlank { "مستخدم مدار" },
             email = json.optString("email").takeIf { it.isNotBlank() },
             phoneNumber = json.optString("phoneNumber").takeIf { it.isNotBlank() },
             handle = json.optString("handle").ifBlank { "user_01" },
-            about = json.optString("about").ifBlank { "مرحباً! أستخدم واتس غرام" },
+            about = json.optString("about").ifBlank { "مرحباً! أستخدم مدار" },
             photoUrl = json.optString("photoUrl").takeIf { it.isNotBlank() },
             photoBase64 = json.optString("photoBase64").takeIf { it.isNotBlank() },
             online = json.optBoolean("online", true)
@@ -417,6 +473,41 @@ class ThemePreferences(context: Context) {
                     label = o.optString("label")
                 )
             }.filter { it.id.isNotBlank() && it.base64.isNotBlank() }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun encodeTimeCapsules(list: List<TimeCapsuleEntry>): String {
+        val arr = JSONArray()
+        list.forEach { c ->
+            arr.put(JSONObject().apply {
+                put("id", c.id)
+                put("title", c.title)
+                put("secretText", c.secretText)
+                put("createdAtMillis", c.createdAtMillis)
+                put("unlockAtMillis", c.unlockAtMillis)
+                put("sealedLabel", c.sealedLabel)
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun decodeTimeCapsules(raw: String): List<TimeCapsuleEntry> {
+        if (raw.isBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            List(arr.length()) { i ->
+                val o = arr.getJSONObject(i)
+                TimeCapsuleEntry(
+                    id = o.optString("id"),
+                    title = o.optString("title"),
+                    secretText = o.optString("secretText"),
+                    createdAtMillis = o.optLong("createdAtMillis"),
+                    unlockAtMillis = o.optLong("unlockAtMillis"),
+                    sealedLabel = o.optString("sealedLabel")
+                )
+            }.filter { it.id.isNotBlank() && it.title.isNotBlank() }
         } catch (_: Exception) {
             emptyList()
         }

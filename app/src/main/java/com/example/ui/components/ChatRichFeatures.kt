@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Forward
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.ContentCopy
@@ -471,6 +472,7 @@ fun RichMessageBody(
 fun AttachmentOptionsSheet(
     onDismiss: () -> Unit,
     onPickPhoto: () -> Unit,
+    onOpenDoodle: () -> Unit = {},
     onOpenStickerMaker: () -> Unit,
     onPickFile: () -> Unit,
     onOpenPollCreator: () -> Unit,
@@ -494,10 +496,13 @@ fun AttachmentOptionsSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceAround
             ) {
-                AttachmentTile(Icons.Filled.PhotoLibrary, "صورة", Color(0xFF7C3AED), "attach_photo_tile") {
+                AttachmentTile(Icons.Filled.PhotoLibrary, "صورة", Color(0xFF1D4ED8), "attach_photo_tile") {
                     onDismiss(); onPickPhoto()
                 }
-                AttachmentTile(Icons.Filled.AutoAwesome, "صانع ملصق", Color(0xFFDB2777), "attach_sticker_tile") {
+                AttachmentTile(Icons.Filled.Brush, "رسم لوحة", Color(0xFF0284C7), "attach_doodle_tile") {
+                    onDismiss(); onOpenDoodle()
+                }
+                AttachmentTile(Icons.Filled.AutoAwesome, "صانع ملصق", Color(0xFF7C3AED), "attach_sticker_tile") {
                     onDismiss(); onOpenStickerMaker()
                 }
                 AttachmentTile(Icons.Filled.InsertDriveFile, "ملف", Color(0xFF2563EB), "attach_file_tile") {
@@ -508,7 +513,7 @@ fun AttachmentOptionsSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceAround
             ) {
-                AttachmentTile(Icons.Filled.Poll, "استطلاع", Color(0xFF008069), "attach_poll_tile") {
+                AttachmentTile(Icons.Filled.Poll, "استطلاع", Color(0xFF0D9488), "attach_poll_tile") {
                     onDismiss(); onOpenPollCreator()
                 }
                 AttachmentTile(Icons.Filled.LocationOn, "موقع", Color(0xFF059669), "attach_location_tile") {

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -657,7 +658,7 @@ fun CrossSectionShareSheet(
                 .padding(bottom = 28.dp)
         ) {
             Text(
-                text = "مشاركة المنشور عبر أقسام واتس غرام",
+                text = "مشاركة المنشور عبر أقسام مدار",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -781,6 +782,7 @@ fun CreateSocialPostDialog(
     var audioTitle by remember { mutableStateOf("") }
     var selectedGroup by remember { mutableStateOf(defaultGroup) }
     var selectedCategory by remember { mutableStateOf("عام") }
+    var showDoodleDialog by remember { mutableStateOf(false) }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(4)
@@ -865,7 +867,20 @@ fun CreateSocialPostDialog(
                     ) {
                         Icon(Icons.Filled.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (selectedVideoUri != null) "تم اختيار فيديو ✓" else "فيديو")
+                        Text(if (selectedVideoUri != null) "فيديو ✓" else "فيديو")
+                    }
+                }
+
+                if (sectionType != "reel") {
+                    OutlinedButton(
+                        onClick = { showDoodleDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("post_open_doodle_button")
+                    ) {
+                        Icon(Icons.Filled.Brush, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("ارسم لوحة وإرفاقها (${selectedImages.size}/4)")
                     }
                 }
 
@@ -930,6 +945,19 @@ fun CreateSocialPostDialog(
             TextButton(onClick = onDismiss) { Text("إلغاء") }
         }
     )
+
+    if (showDoodleDialog) {
+        DoodleCanvasDialog(
+            confirmLabel = "إرفاق اللوحة بالمنشور",
+            onDismiss = { showDoodleDialog = false },
+            onExportImageBase64 = { encoded ->
+                if (selectedImages.size < 4) {
+                    selectedImages.add(encoded)
+                }
+                showDoodleDialog = false
+            }
+        )
+    }
 }
 
 @Composable

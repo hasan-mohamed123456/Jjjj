@@ -96,7 +96,7 @@ class LocalChatDataSource(
         val defaultChannel = ChatThread(
             id = "ch_watsgram_updates",
             chatType = "channel",
-            title = "قناة إعلانات واتس غرام",
+            title = "قناة إعلانات مدار",
             description = "قناة بث رسمية للأخبار والملصقات والاستطلاعات",
             memberUids = listOf(profile.uid),
             memberNames = mapOf(profile.uid to profile.displayName.ifBlank { "أنا" }),

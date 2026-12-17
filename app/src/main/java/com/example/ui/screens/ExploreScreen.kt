@@ -143,7 +143,7 @@ fun ExploreScreen(
         Surface(color = watsColors.topBarContainer, tonalElevation = 0.dp) {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                 Text(
-                    text = "استكشاف واتس غرام",
+                    text = "استكشاف مدار",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.ExtraBold
                 )

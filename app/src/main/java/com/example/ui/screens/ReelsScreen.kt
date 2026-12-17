@@ -361,7 +361,7 @@ fun ReelsScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = reel.reelAudioTitle ?: "صوت أصلي • واتس غرام #${reel.categoryTag}",
+                                    text = reel.reelAudioTitle ?: "صوت أصلي • مدار #${reel.categoryTag}",
                                     color = Color.White,
                                     style = MaterialTheme.typography.labelSmall
                                 )

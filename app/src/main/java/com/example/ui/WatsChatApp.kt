@@ -307,6 +307,9 @@ private fun AuthenticatedWatsChatShell(
     val smartDndMode by mainViewModel.smartDndMode.collectAsStateWithLifecycle()
     val smartDndAutoReply by mainViewModel.smartDndAutoReply.collectAsStateWithLifecycle()
     val vaultPasscode by mainViewModel.vaultPasscode.collectAsStateWithLifecycle()
+    val moodAura by mainViewModel.moodAura.collectAsStateWithLifecycle()
+    val moodNote by mainViewModel.moodNote.collectAsStateWithLifecycle()
+    val timeCapsules by mainViewModel.timeCapsules.collectAsStateWithLifecycle()
 
     var pinUnlocked by remember(currentUserId) { mutableStateOf(false) }
 
@@ -744,7 +747,10 @@ private fun AuthenticatedWatsChatShell(
                             onToggleFollow = { targetUid, targetName, targetHandle ->
                                 val p = profile ?: return@SocialCommunityScreen
                                 mainViewModel.toggleFollowUser(p, targetUid, targetName, targetHandle)
-                            }
+                            },
+                            moodAura = moodAura,
+                            moodNote = moodNote,
+                            onSaveMoodAura = mainViewModel::setMoodAura
                         )
                     }
 
@@ -933,6 +939,17 @@ private fun AuthenticatedWatsChatShell(
                             onDeletePost = mainViewModel::deleteSocialPost,
                             onOpenSettings = {
                                 navController.navigate(Routes.SETTINGS)
+                            },
+                            moodAura = moodAura,
+                            moodNote = moodNote,
+                            timeCapsules = timeCapsules,
+                            onSaveMoodAura = mainViewModel::setMoodAura,
+                            onCreateTimeCapsule = mainViewModel::createTimeCapsule,
+                            onDeleteTimeCapsule = mainViewModel::deleteTimeCapsule,
+                            onCopyHandle = { handle ->
+                                scope.launch {
+                                    snackbarHostState.showSnackbar("تم نسخ المعرّف @$handle")
+                                }
                             }
                         )
                     }
@@ -1243,7 +1260,7 @@ private fun AppLockPinGateScreen(
             }
             Spacer(modifier = Modifier.height(16.dp))
             Text(
-                text = "واتس غرام مقفول",
+                text = "مدار مقفول",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold
             )

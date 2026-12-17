@@ -20,12 +20,19 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.HourglassBottom
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.AssistChip
@@ -54,16 +61,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.ChatThread
+import com.example.data.model.MoodAura
 import com.example.data.model.SocialComment
 import com.example.data.model.SocialFollow
 import com.example.data.model.SocialGroup
 import com.example.data.model.SocialPost
+import com.example.data.model.TimeCapsuleEntry
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.ui.components.CreateSocialPostDialog
 import com.example.ui.components.CrossSectionShareSheet
+import com.example.ui.components.MadarDigitalPassDialog
+import com.example.ui.components.MoodAuraBadge
+import com.example.ui.components.MoodAuraSelectorDialog
 import com.example.ui.components.SocialCommentsSheet
 import com.example.ui.components.SocialPostCard
+import com.example.ui.components.TimeCapsuleSheet
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.LocalWatsChatColors
 import kotlinx.coroutines.flow.Flow
@@ -93,13 +106,23 @@ fun SocialProfileScreen(
     onShareAsStory: (SocialPost) -> Unit,
     onShareToChat: (SocialPost, ChatThread) -> Unit,
     onDeletePost: (String) -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    moodAura: MoodAura = MoodAura.CLASSIC,
+    moodNote: String = "",
+    timeCapsules: List<TimeCapsuleEntry> = emptyList(),
+    onSaveMoodAura: (MoodAura, String) -> Unit = { _, _ -> },
+    onCreateTimeCapsule: (String, String, Long, String) -> Unit = { _, _, _, _ -> },
+    onDeleteTimeCapsule: (String) -> Unit = {},
+    onCopyHandle: (String) -> Unit = {}
 ) {
     val watsColors = LocalWatsChatColors.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var composeSection by remember { mutableStateOf<String?>(null) }
     var commentingPost by remember { mutableStateOf<SocialPost?>(null) }
     var sharingPost by remember { mutableStateOf<SocialPost?>(null) }
+    var showMoodDialog by remember { mutableStateOf(false) }
+    var showCapsulesSheet by remember { mutableStateOf(false) }
+    var showDigitalPass by remember { mutableStateOf(false) }
 
     val allPosts = (postsState as? UiState.Success)?.data.orEmpty()
     val groups = (groupsState as? UiState.Success)?.data.orEmpty()
@@ -191,16 +214,23 @@ fun SocialProfileScreen(
 
                         Spacer(modifier = Modifier.height(12.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            UserAvatar(
-                                name = userProfile?.displayName ?: "حسابي",
-                                photoUrl = userProfile?.photoUrl,
-                                photoBase64 = userProfile?.photoBase64,
-                                size = 72.dp
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .border(3.dp, Color(moodAura.accentHex), CircleShape)
+                                    .padding(3.dp)
+                            ) {
+                                UserAvatar(
+                                    name = userProfile?.displayName ?: "حسابي",
+                                    photoUrl = userProfile?.photoUrl,
+                                    photoBase64 = userProfile?.photoBase64,
+                                    size = 68.dp
+                                )
+                            }
                             Spacer(modifier = Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = userProfile?.displayName?.ifBlank { "مستخدم واتس غرام" } ?: "مستخدم واتس غرام",
+                                    text = userProfile?.displayName?.ifBlank { "مستخدم مدار" } ?: "مستخدم مدار",
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White
@@ -250,6 +280,47 @@ fun SocialProfileScreen(
                                 ProfileStatItem(count = mySaved.size, label = "المحفوظات")
                             }
                         }
+                    }
+                }
+            }
+
+            item(key = "signature_profile_tools") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MoodAuraBadge(
+                        aura = moodAura,
+                        moodNote = moodNote,
+                        onClick = { showMoodDialog = true },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        AssistChip(
+                            onClick = { showCapsulesSheet = true },
+                            label = { Text("كبسولات الزمن (${timeCapsules.size})") },
+                            leadingIcon = { Icon(Icons.Filled.HourglassBottom, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            modifier = Modifier.testTag("open_time_capsules_button")
+                        )
+                        AssistChip(
+                            onClick = { showDigitalPass = true },
+                            label = { Text("بطاقتي الرقمية") },
+                            leadingIcon = { Icon(Icons.Filled.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            modifier = Modifier.testTag("open_digital_pass_button")
+                        )
+                        AssistChip(
+                            onClick = { showMoodDialog = true },
+                            label = { Text("تحديث المزاج") },
+                            leadingIcon = { Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            modifier = Modifier.testTag("open_mood_aura_button")
+                        )
                     }
                 }
             }
@@ -410,6 +481,63 @@ fun SocialProfileScreen(
                 sharingPost = null
             },
             onDismiss = { sharingPost = null }
+        )
+    }
+
+    if (showMoodDialog) {
+        MoodAuraSelectorDialog(
+            currentAura = moodAura,
+            currentNote = moodNote,
+            onDismiss = { showMoodDialog = false },
+            onSave = { newAura, newNote ->
+                onSaveMoodAura(newAura, newNote)
+                showMoodDialog = false
+            }
+        )
+    }
+
+    if (showCapsulesSheet) {
+        TimeCapsuleSheet(
+            capsules = timeCapsules,
+            onCreateCapsule = onCreateTimeCapsule,
+            onDeleteCapsule = onDeleteTimeCapsule,
+            onShareUnlockedToCommunity = { capsule ->
+                onCreatePost(
+                    "community",
+                    "⏳ فُتحت كبسولة الزمن الخاصة بي: ${capsule.title}\n\n${capsule.secretText}",
+                    emptyList(),
+                    null,
+                    null,
+                    null,
+                    "إبداع"
+                )
+                showCapsulesSheet = false
+            },
+            onDismiss = { showCapsulesSheet = false }
+        )
+    }
+
+    if (showDigitalPass) {
+        MadarDigitalPassDialog(
+            userProfile = userProfile,
+            moodAura = moodAura,
+            postsCount = totalMyPosts,
+            followersCount = followersCount,
+            onCopyHandle = onCopyHandle,
+            onShareCardToCommunity = { rankLabel ->
+                val handle = userProfile?.handle?.ifBlank { "madar_member" } ?: "madar_member"
+                onCreatePost(
+                    "community",
+                    "🪪 بطاقتي الرقمية في منصة مدار\nالرتبة: $rankLabel\nالحالة الآن: ${moodAura.emoji} ${moodAura.labelAr}\nتواصلوا معي عبر @$handle ✨",
+                    emptyList(),
+                    null,
+                    null,
+                    null,
+                    "عام"
+                )
+                showDigitalPass = false
+            },
+            onDismiss = { showDigitalPass = false }
         )
     }
 }

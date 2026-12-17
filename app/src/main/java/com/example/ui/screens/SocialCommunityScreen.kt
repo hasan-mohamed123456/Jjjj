@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.PersonAdd
@@ -62,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.ChatThread
 import com.example.data.model.Contact
+import com.example.data.model.MoodAura
 import com.example.data.model.SocialComment
 import com.example.data.model.SocialFollow
 import com.example.data.model.SocialGroup
@@ -72,6 +74,9 @@ import com.example.data.model.UserProfile
 import com.example.ui.components.CreateSocialPostDialog
 import com.example.ui.components.CreateSocialStoryDialog
 import com.example.ui.components.CrossSectionShareSheet
+import com.example.ui.components.LiveAudioLoungeDialog
+import com.example.ui.components.MoodAuraBadge
+import com.example.ui.components.MoodAuraSelectorDialog
 import com.example.ui.components.SocialCommentsSheet
 import com.example.ui.components.SocialPostCard
 import com.example.ui.components.SocialStoriesStrip
@@ -115,7 +120,10 @@ fun SocialCommunityScreen(
     onDeleteStory: (String) -> Unit,
     onCreateGroup: (name: String, description: String, category: String) -> Unit,
     onToggleJoinGroup: (SocialGroup) -> Unit,
-    onToggleFollow: (targetUid: String, targetName: String, targetHandle: String) -> Unit
+    onToggleFollow: (targetUid: String, targetName: String, targetHandle: String) -> Unit,
+    moodAura: MoodAura = MoodAura.CLASSIC,
+    moodNote: String = "",
+    onSaveMoodAura: (MoodAura, String) -> Unit = { _, _ -> }
 ) {
     val watsColors = LocalWatsChatColors.current
     var selectedSubTab by remember { mutableIntStateOf(0) }
@@ -123,6 +131,8 @@ fun SocialCommunityScreen(
     var showCreatePost by remember { mutableStateOf(false) }
     var showCreateStory by remember { mutableStateOf(false) }
     var showCreateGroup by remember { mutableStateOf(false) }
+    var showAudioLounge by remember { mutableStateOf(false) }
+    var showMoodDialog by remember { mutableStateOf(false) }
     var viewingStory by remember { mutableStateOf<SocialStory?>(null) }
     var commentingPost by remember { mutableStateOf<SocialPost?>(null) }
     var sharingPost by remember { mutableStateOf<SocialPost?>(null) }
@@ -254,6 +264,70 @@ fun SocialCommunityScreen(
                         )
                     }
 
+                    item(key = "signature_lounge_strip") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Card(
+                                onClick = { showAudioLounge = true },
+                                shape = RoundedCornerShape(22.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFF0B162C)),
+                                border = BorderStroke(1.dp, Color(0xFF1D4ED8)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("open_audio_lounge_card")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(14.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF1D4ED8)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Filled.GraphicEq, contentDescription = "المسرح الصوتي", tint = Color.White)
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "المسرح الصوتي المباشر • Live",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color.White
+                                        )
+                                        Text(
+                                            text = "انضم للنقاشات الصوتية الحية وأرسل تفاعلاتك الفورية",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFF93C5FD)
+                                        )
+                                    }
+                                    Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF38BDF8)) {
+                                        Text(
+                                            text = "دخول",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF060D1E),
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            MoodAuraBadge(
+                                aura = moodAura,
+                                moodNote = moodNote,
+                                onClick = { showMoodDialog = true },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+
                     item(key = "quick_composer") {
                         Card(
                             modifier = Modifier
@@ -276,7 +350,7 @@ fun SocialCommunityScreen(
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Text(
-                                    text = "شارك فكرة أو صورة أو خبر مع المجتمع…",
+                                    text = "شارك فكرة أو صورة أو لوحة رسم مع المجتمع…",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.weight(1f)
@@ -594,7 +668,7 @@ fun SocialCommunityScreen(
                                                     if (isNotEmpty()) append(" • ")
                                                     append("صديق متبادل")
                                                 }
-                                            }.ifBlank { "مستخدم واتس غرام" },
+                                            }.ifBlank { "مستخدم مدار" },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -744,6 +818,36 @@ fun SocialCommunityScreen(
                 sharingPost = null
             },
             onDismiss = { sharingPost = null }
+        )
+    }
+
+    if (showAudioLounge) {
+        LiveAudioLoungeDialog(
+            userProfile = userProfile,
+            participantNames = contacts.map { it.displayName },
+            onPublishInvitePost = { topic ->
+                onCreatePost(
+                    "🎙️ انضموا إليّ الآن في المسرح الصوتي المباشر على مدار!\nالموضوع: $topic",
+                    emptyList(),
+                    null,
+                    activeGroupFilter,
+                    "إبداع"
+                )
+                showAudioLounge = false
+            },
+            onDismiss = { showAudioLounge = false }
+        )
+    }
+
+    if (showMoodDialog) {
+        MoodAuraSelectorDialog(
+            currentAura = moodAura,
+            currentNote = moodNote,
+            onDismiss = { showMoodDialog = false },
+            onSave = { newAura, newNote ->
+                onSaveMoodAura(newAura, newNote)
+                showMoodDialog = false
+            }
         )
     }
 }

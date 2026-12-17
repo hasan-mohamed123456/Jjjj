@@ -778,7 +778,7 @@ fun AuthScreen(
                                         displayName = cleanName.take(80),
                                         phoneNumber = e164Preview,
                                         handle = resolvedHandle,
-                                        about = "مرحباً! أستخدم واتس غرام",
+                                        about = "مرحباً! أستخدم مدار",
                                         photoBase64 = avatarBase64,
                                         online = true
                                     )
@@ -1103,7 +1103,7 @@ fun AuthScreen(
                                     (fullName.isNotBlank() || pendingPhone != null || avatarBase64 != null)
                                 ) {
                                     onSavePendingRegistration(
-                                        fullName.trim().ifBlank { pendingPhone ?: "مستخدم واتس غرام" },
+                                        fullName.trim().ifBlank { pendingPhone ?: "مستخدم مدار" },
                                         pendingPhone,
                                         avatarBase64
                                     )

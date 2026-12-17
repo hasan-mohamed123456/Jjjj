@@ -389,7 +389,7 @@ fun ActiveCallDialog(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = if (call.callType == "video") "مكالمة فيديو واتس غرام • مشفرة تماماً" else "مكالمة صوتية واتس غرام • مشفرة تماماً",
+                            text = if (call.callType == "video") "مكالمة فيديو مدار • مشفرة تماماً" else "مكالمة صوتية مدار • مشفرة تماماً",
                             style = MaterialTheme.typography.labelLarge,
                             color = Color.White.copy(alpha = 0.85f)
                         )

@@ -132,6 +132,7 @@ import com.example.ui.components.AttachmentOptionsSheet
 import com.example.ui.components.ChatInfoBottomSheet
 import com.example.ui.components.ChatWallpaperBackground
 import com.example.ui.components.ContactSharePickerDialog
+import com.example.ui.components.DoodleCanvasDialog
 import com.example.ui.components.EditMessageDialog
 import com.example.ui.components.EmojiAndStickerTray
 import com.example.ui.components.ForwardMessageDialog
@@ -285,6 +286,14 @@ fun ChatDetailScreen(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
             )
         },
+        onSendDoodleImage = { chat, base64 ->
+            viewModel.sendImage(
+                chatThread = chat,
+                senderName = senderDisplayName,
+                caption = "🎨 لوحة رسم فورية",
+                imageBase64 = base64
+            )
+        },
         onPickFile = {
             filePickerLauncher.launch(arrayOf("*/*"))
         },
@@ -387,6 +396,7 @@ fun ChatDetailContent(
     onComposerChanged: (String) -> Unit = {},
     onSaveWebSocketConfig: (String, Boolean) -> Unit = { _, _ -> },
     onPickImage: () -> Unit,
+    onSendDoodleImage: (ChatThread, String) -> Unit = { _, _ -> },
     onPickFile: () -> Unit = {},
     onSendSticker: (ChatThread, String, String) -> Unit = { _, _, _ -> },
     onAddCustomSticker: (base64: String, label: String, onSaved: (CustomSticker) -> Unit) -> Unit = { _, _, _ -> },
@@ -433,6 +443,7 @@ fun ChatDetailContent(
     var searchQuery by remember { mutableStateOf("") }
     var showEmojiTray by remember { mutableStateOf(false) }
     var showStickerMaker by remember { mutableStateOf(false) }
+    var showDoodleDialog by remember { mutableStateOf(false) }
     var showAttachmentSheet by remember { mutableStateOf(false) }
     var showPollDialog by remember { mutableStateOf(false) }
     var showLocationDialog by remember { mutableStateOf(false) }
@@ -553,7 +564,7 @@ fun ChatDetailContent(
         currentChat?.chatType == "self" -> "الرسائل والملاحظات المحفوظة"
         currentChat?.chatType == "group" -> "${currentChat.memberUids.size} أعضاء"
         currentChat != null && currentChat.disappearingSeconds > 0L -> "⏱ الاختفاء التلقائي: ${formatTimerLabel(currentChat.disappearingSeconds)}"
-        else -> "متصل عبر واتس غرام"
+        else -> "متصل عبر مدار"
     }
 
     Scaffold(
@@ -1438,11 +1449,23 @@ fun ChatDetailContent(
         AttachmentOptionsSheet(
             onDismiss = { showAttachmentSheet = false },
             onPickPhoto = onPickImage,
+            onOpenDoodle = { showDoodleDialog = true },
             onOpenStickerMaker = { showStickerMaker = true },
             onPickFile = onPickFile,
             onOpenPollCreator = { showPollDialog = true },
             onOpenLocationPicker = { showLocationDialog = true },
             onOpenContactPicker = { showContactShareDialog = true }
+        )
+    }
+
+    if (showDoodleDialog && currentChat != null) {
+        DoodleCanvasDialog(
+            confirmLabel = "إرسال اللوحة",
+            onDismiss = { showDoodleDialog = false },
+            onExportImageBase64 = { encoded ->
+                onSendDoodleImage(currentChat, encoded)
+                showDoodleDialog = false
+            }
         )
     }
 
