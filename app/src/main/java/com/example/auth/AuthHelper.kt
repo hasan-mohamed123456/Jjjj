@@ -24,6 +24,7 @@ import com.google.firebase.FirebaseException
 import com.google.firebase.FirebaseTooManyRequestsException
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.OAuthProvider
 import com.google.firebase.auth.PhoneAuthCredential
 import com.google.firebase.auth.PhoneAuthOptions
 import com.google.firebase.auth.PhoneAuthProvider
@@ -378,3 +379,130 @@ private fun mapPhoneAuthError(e: Exception): String {
         else -> e.localizedMessage ?: "تعذر التحقق من رقم الهاتف"
     }
 }
+
+enum class SocialAuthProvider(
+    val providerId: String,
+    val displayNameAr: String,
+    val testTag: String,
+    val scopes: List<String> = emptyList(),
+    val customParameters: Map<String, String> = emptyMap()
+) {
+    FACEBOOK(
+        providerId = "facebook.com",
+        displayNameAr = "فيسبوك",
+        testTag = "social_auth_facebook",
+        scopes = listOf("email", "public_profile")
+    ),
+    GITHUB(
+        providerId = "github.com",
+        displayNameAr = "GitHub",
+        testTag = "social_auth_github",
+        scopes = listOf("read:user", "user:email")
+    ),
+    INSTAGRAM(
+        providerId = "oidc.instagram",
+        displayNameAr = "إنستغرام",
+        testTag = "social_auth_instagram",
+        scopes = listOf("openid", "profile", "email")
+    ),
+    TWITTER(
+        providerId = "twitter.com",
+        displayNameAr = "X (تويتر)",
+        testTag = "social_auth_x"
+    ),
+    APPLE(
+        providerId = "apple.com",
+        displayNameAr = "Apple",
+        testTag = "social_auth_apple",
+        scopes = listOf("email", "name")
+    ),
+    MICROSOFT(
+        providerId = "microsoft.com",
+        displayNameAr = "مايكروسوفت",
+        testTag = "social_auth_microsoft",
+        scopes = listOf("User.Read"),
+        customParameters = mapOf("prompt" to "select_account")
+    )
+}
+
+suspend fun checkPendingOAuthSignIn(): Result<Boolean> {
+    return try {
+        val pendingTask = Firebase.auth.pendingAuthResult ?: return Result.success(false)
+        pendingTask.await()
+        Result.success(Firebase.auth.currentUser != null)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("AuthOAuth", "Pending OAuth sign-in failed: ${e.message}", e)
+        Result.failure(e)
+    }
+}
+
+fun signInWithSocialProvider(
+    context: Context,
+    provider: SocialAuthProvider,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
+    scope: CoroutineScope,
+    pendingAutoSignInJob: Job? = null
+) {
+    val activity = context.findActivity() ?: run {
+        onAuthError("تعذر فتح نافذة تسجيل الدخول عبر ${provider.displayNameAr} من هذا السياق")
+        return
+    }
+    scope.launch {
+        try {
+            pendingAutoSignInJob?.cancelAndJoin()
+            val auth = Firebase.auth
+            val pending = auth.pendingAuthResult
+            if (pending != null) {
+                pending.await()
+                onAuthSuccess()
+                return@launch
+            }
+            val builder = OAuthProvider.newBuilder(provider.providerId, auth)
+            if (provider.scopes.isNotEmpty()) {
+                builder.setScopes(provider.scopes)
+            }
+            provider.customParameters.forEach { (key, value) ->
+                builder.addCustomParameter(key, value)
+            }
+            auth.startActivityForSignInWithProvider(activity, builder.build()).await()
+            onAuthSuccess()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("AuthOAuth", "Social OAuth failed for ${provider.providerId}: ${e.message}", e)
+            onAuthError(mapSocialOAuthError(provider, e))
+        }
+    }
+}
+
+fun mapSocialOAuthError(provider: SocialAuthProvider, e: Exception): String {
+    val authCode = (e as? FirebaseAuthException)?.errorCode.orEmpty()
+    val rawMsg = e.message.orEmpty()
+    return when {
+        authCode == "ERROR_OPERATION_NOT_ALLOWED" ||
+            authCode == "ERROR_INVALID_PROVIDER_ID" ||
+            rawMsg.contains("operation-not-allowed", ignoreCase = true) ||
+            rawMsg.contains("CONFIGURATION_NOT_FOUND", ignoreCase = true) ||
+            rawMsg.contains("identity provider configuration is not found", ignoreCase = true) ||
+            rawMsg.contains("invalid-provider-id", ignoreCase = true) ->
+            "تسجيل الدخول عبر ${provider.displayNameAr} غير مفعّل في مشروع Firebase حالياً. فعّل المزوّد (${provider.providerId}) من Firebase Console → Authentication → Sign-in method وأضف بيانات التطبيق."
+        authCode == "ERROR_ACCOUNT_EXISTS_WITH_DIFFERENT_CREDENTIAL" ||
+            rawMsg.contains("account-exists-with-different-credential", ignoreCase = true) ->
+            "هذا البريد الإلكتروني مسجّل مسبقاً بطريقة دخول أخرى. سجّل الدخول بالطريقة السابقة أولاً."
+        authCode == "ERROR_WEB_CONTEXT_CANCELED" ||
+            authCode == "ERROR_USER_CANCELLED" ||
+            rawMsg.contains("canceled", ignoreCase = true) ||
+            rawMsg.contains("cancelled", ignoreCase = true) ->
+            "تم إلغاء عملية تسجيل الدخول عبر ${provider.displayNameAr}."
+        authCode == "ERROR_WEB_CONTEXT_ALREADY_PRESENTED" ->
+            "نافذة المصادقة مفتوحة بالفعل، يرجى إتمامها أولاً."
+        authCode == "ERROR_NETWORK_REQUEST_FAILED" ||
+            rawMsg.contains("network", ignoreCase = true) ->
+            "تعذر الاتصال بالإنترنت لإتمام تسجيل الدخول عبر ${provider.displayNameAr}."
+        else -> e.localizedMessage ?: "تعذر إتمام تسجيل الدخول عبر ${provider.displayNameAr}"
+    }
+}
+

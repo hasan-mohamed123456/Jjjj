@@ -9,15 +9,25 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.ChatWallpaperPreset
 import com.example.data.model.CustomSticker
+import com.example.data.model.SmartDndMode
 import com.example.data.model.ThemeMode
 import com.example.data.model.UserProfile
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.UUID
 
 private val Context.watsChatDataStore: DataStore<Preferences> by preferencesDataStore(name = "watschat_prefs")
+
+private data class StoredAccountRecord(
+    val profile: UserProfile,
+    val salt: String,
+    val passwordHash: String
+)
 
 class ThemePreferences(context: Context) {
     private val appContext = context.applicationContext
@@ -33,10 +43,14 @@ class ThemePreferences(context: Context) {
         val WEBSOCKET_URL = stringPreferencesKey("websocket_url")
         val WEBSOCKET_ENABLED = booleanPreferencesKey("websocket_enabled")
         val LOCAL_SESSION_JSON = stringPreferencesKey("local_session_json")
+        val REGISTERED_ACCOUNTS_JSON = stringPreferencesKey("registered_accounts_json")
         val CUSTOM_STICKERS_JSON = stringPreferencesKey("custom_stickers_json")
         val PENDING_REG_NAME = stringPreferencesKey("pending_reg_name")
         val PENDING_REG_PHONE = stringPreferencesKey("pending_reg_phone")
         val PENDING_REG_PHOTO = stringPreferencesKey("pending_reg_photo")
+        val SMART_DND_MODE = stringPreferencesKey("smart_dnd_mode")
+        val SMART_DND_AUTO_REPLY = stringPreferencesKey("smart_dnd_auto_reply")
+        val VAULT_PASSCODE = stringPreferencesKey("vault_passcode")
     }
 
     val themeMode: Flow<ThemeMode> = appContext.watsChatDataStore.data.map { prefs ->
@@ -82,8 +96,25 @@ class ThemePreferences(context: Context) {
         if (raw.isBlank()) null else decodeUserProfile(raw)
     }
 
+    val registeredAccountProfiles: Flow<List<UserProfile>> = appContext.watsChatDataStore.data.map { prefs ->
+        decodeAccountRecords(prefs[Keys.REGISTERED_ACCOUNTS_JSON].orEmpty()).map { it.profile }
+    }
+
     val customStickers: Flow<List<CustomSticker>> = appContext.watsChatDataStore.data.map { prefs ->
         decodeStickers(prefs[Keys.CUSTOM_STICKERS_JSON].orEmpty())
+    }
+
+    val smartDndMode: Flow<SmartDndMode> = appContext.watsChatDataStore.data.map { prefs ->
+        val raw = prefs[Keys.SMART_DND_MODE] ?: SmartDndMode.OFF.name
+        SmartDndMode.entries.firstOrNull { it.name == raw } ?: SmartDndMode.OFF
+    }
+
+    val smartDndAutoReply: Flow<String> = appContext.watsChatDataStore.data.map { prefs ->
+        prefs[Keys.SMART_DND_AUTO_REPLY] ?: "في وضع التركيز الذكي حالياً؛ سأرد عليك فور تفرغي ✨"
+    }
+
+    val vaultPasscode: Flow<String?> = appContext.watsChatDataStore.data.map { prefs ->
+        prefs[Keys.VAULT_PASSCODE]?.takeIf { it.length == 4 }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
@@ -128,9 +159,104 @@ class ThemePreferences(context: Context) {
         }
     }
 
-    suspend fun saveLocalSession(profile: UserProfile) {
+    suspend fun setSmartDndConfig(mode: SmartDndMode, autoReply: String) {
         appContext.watsChatDataStore.edit {
-            it[Keys.LOCAL_SESSION_JSON] = encodeUserProfile(profile)
+            it[Keys.SMART_DND_MODE] = mode.name
+            val cleanReply = autoReply.trim().take(160)
+            if (cleanReply.isNotBlank()) {
+                it[Keys.SMART_DND_AUTO_REPLY] = cleanReply
+            } else {
+                it.remove(Keys.SMART_DND_AUTO_REPLY)
+            }
+        }
+    }
+
+    suspend fun setVaultPasscode(pin: String?) {
+        appContext.watsChatDataStore.edit {
+            val clean = pin?.filter { ch -> ch.isDigit() }?.take(4)
+            if (!clean.isNullOrBlank() && clean.length == 4) {
+                it[Keys.VAULT_PASSCODE] = clean
+            } else {
+                it.remove(Keys.VAULT_PASSCODE)
+            }
+        }
+    }
+
+    suspend fun registerAccount(profile: UserProfile, password: String): Result<UserProfile> {
+        val cleanPassword = password.trim()
+        if (cleanPassword.length < 6) {
+            return Result.failure(IllegalArgumentException("كلمة المرور يجب أن تكون 6 أحرف على الأقل"))
+        }
+        val cleanPhone = profile.phoneNumber?.trim().orEmpty()
+        val cleanHandle = profile.handle.trim().lowercase().removePrefix("@")
+        val prefsSnapshot = appContext.watsChatDataStore.data.first()
+        val existing = decodeAccountRecords(prefsSnapshot[Keys.REGISTERED_ACCOUNTS_JSON].orEmpty())
+
+        if (cleanPhone.isNotBlank() && existing.any { it.profile.phoneNumber == cleanPhone }) {
+            return Result.failure(IllegalStateException("يوجد حساب مسجّل بهذا الرقم بالفعل. انتقل إلى تسجيل الدخول."))
+        }
+        if (cleanHandle.isNotBlank() && existing.any { it.profile.handle.equals(cleanHandle, ignoreCase = true) }) {
+            return Result.failure(IllegalStateException("اسم المستخدم @$cleanHandle مستخدم بالفعل."))
+        }
+
+        val salt = generateSaltHex()
+        val hash = hashPassword(salt, cleanPassword)
+        val record = StoredAccountRecord(
+            profile = profile.copy(handle = cleanHandle, online = true),
+            salt = salt,
+            passwordHash = hash
+        )
+        val updatedList = (listOf(record) + existing).take(10)
+        appContext.watsChatDataStore.edit { prefs ->
+            prefs[Keys.REGISTERED_ACCOUNTS_JSON] = encodeAccountRecords(updatedList)
+            prefs[Keys.LOCAL_SESSION_JSON] = encodeUserProfile(record.profile)
+        }
+        return Result.success(record.profile)
+    }
+
+    suspend fun signInWithAccount(identifier: String, password: String): Result<UserProfile> {
+        val cleanId = identifier.trim()
+        val cleanPassword = password.trim()
+        if (cleanId.isEmpty() || cleanPassword.isEmpty()) {
+            return Result.failure(IllegalArgumentException("أدخل رقم الهاتف أو المعرّف وكلمة المرور"))
+        }
+        val normalizedDigits = cleanId.filter { it.isDigit() }
+        val normalizedHandle = cleanId.lowercase().removePrefix("@")
+
+        val prefsSnapshot = appContext.watsChatDataStore.data.first()
+        val accounts = decodeAccountRecords(prefsSnapshot[Keys.REGISTERED_ACCOUNTS_JSON].orEmpty())
+
+        val matched = accounts.firstOrNull { rec ->
+            val phone = rec.profile.phoneNumber.orEmpty()
+            val phoneDigits = phone.filter { it.isDigit() }
+            phone.equals(cleanId, ignoreCase = true) ||
+                (normalizedDigits.length >= 7 && phoneDigits.endsWith(normalizedDigits.takeLast(9))) ||
+                rec.profile.handle.equals(normalizedHandle, ignoreCase = true)
+        } ?: return Result.failure(IllegalStateException("لا يوجد حساب مسجّل بهذه البيانات. يمكنك إنشاء حساب جديد."))
+
+        val computed = hashPassword(matched.salt, cleanPassword)
+        if (!constantTimeEquals(computed, matched.passwordHash)) {
+            return Result.failure(IllegalStateException("كلمة المرور غير صحيحة"))
+        }
+
+        val activeProfile = matched.profile.copy(online = true)
+        appContext.watsChatDataStore.edit { prefs ->
+            prefs[Keys.LOCAL_SESSION_JSON] = encodeUserProfile(activeProfile)
+        }
+        return Result.success(activeProfile)
+    }
+
+    suspend fun saveLocalSession(profile: UserProfile) {
+        appContext.watsChatDataStore.edit { prefs ->
+            prefs[Keys.LOCAL_SESSION_JSON] = encodeUserProfile(profile)
+            val existing = decodeAccountRecords(prefs[Keys.REGISTERED_ACCOUNTS_JSON].orEmpty())
+            val idx = existing.indexOfFirst { it.profile.uid == profile.uid }
+            if (idx >= 0) {
+                val updated = existing.toMutableList().apply {
+                    set(idx, existing[idx].copy(profile = profile))
+                }
+                prefs[Keys.REGISTERED_ACCOUNTS_JSON] = encodeAccountRecords(updated)
+            }
         }
     }
 
@@ -182,6 +308,57 @@ class ThemePreferences(context: Context) {
             prefs.remove(Keys.PENDING_REG_PHOTO)
         }
         return result
+    }
+
+    private fun generateSaltHex(): String {
+        val bytes = ByteArray(16)
+        SecureRandom().nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun hashPassword(salt: String, password: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("$salt:$password".toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun constantTimeEquals(a: String, b: String): Boolean {
+        if (a.length != b.length) return false
+        var diff = 0
+        for (i in a.indices) {
+            diff = diff or (a[i].code xor b[i].code)
+        }
+        return diff == 0
+    }
+
+    private fun encodeAccountRecords(records: List<StoredAccountRecord>): String {
+        val arr = JSONArray()
+        records.forEach { rec ->
+            arr.put(JSONObject().apply {
+                put("profile", JSONObject(encodeUserProfile(rec.profile)))
+                put("salt", rec.salt)
+                put("passwordHash", rec.passwordHash)
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun decodeAccountRecords(raw: String): List<StoredAccountRecord> {
+        if (raw.isBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            List(arr.length()) { i ->
+                val obj = arr.getJSONObject(i)
+                val profileJson = obj.optJSONObject("profile")?.toString().orEmpty()
+                val profile = decodeUserProfile(profileJson) ?: return@List null
+                val salt = obj.optString("salt")
+                val hash = obj.optString("passwordHash")
+                if (salt.isBlank() || hash.isBlank()) return@List null
+                StoredAccountRecord(profile, salt, hash)
+            }.filterNotNull()
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     private fun encodeUserProfile(profile: UserProfile): String = JSONObject().apply {
@@ -243,5 +420,30 @@ class ThemePreferences(context: Context) {
         } catch (_: Exception) {
             emptyList()
         }
+    }
+}
+
+object SmartMessageCrypto {
+    fun generateSaltHex(): String {
+        val bytes = ByteArray(12)
+        SecureRandom().nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    fun hashSecretKey(salt: String, rawKey: String): String {
+        val normalized = rawKey.trim().lowercase()
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("$salt:$normalized".toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    fun verifySecretKey(salt: String, rawKey: String, expectedHash: String): Boolean {
+        val actual = hashSecretKey(salt, rawKey)
+        if (actual.length != expectedHash.length) return false
+        var diff = 0
+        for (i in actual.indices) {
+            diff = diff or (actual[i].code xor expectedHash[i].code)
+        }
+        return diff == 0
     }
 }

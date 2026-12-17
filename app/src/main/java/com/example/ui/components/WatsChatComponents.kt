@@ -57,12 +57,12 @@ import java.util.Locale
 import kotlin.math.abs
 
 private val AvatarGradients = listOf(
-    listOf(Color(0xFF00A884), Color(0xFF008069)),
-    listOf(Color(0xFF2563EB), Color(0xFF1D4ED8)),
-    listOf(Color(0xFFD97706), Color(0xFFB45309)),
-    listOf(Color(0xFF7C3AED), Color(0xFF5B21B6)),
-    listOf(Color(0xFFDB2777), Color(0xFF9D174D)),
-    listOf(Color(0xFF0891B2), Color(0xFF0E7490))
+    listOf(Color(0xFF1D4ED8), Color(0xFF38BDF8)),
+    listOf(Color(0xFF0F2B6B), Color(0xFF2563EB)),
+    listOf(Color(0xFF0284C7), Color(0xFF1D4ED8)),
+    listOf(Color(0xFF1E3A8A), Color(0xFF3B82F6)),
+    listOf(Color(0xFF0369A1), Color(0xFF0EA5E9)),
+    listOf(Color(0xFF1E40AF), Color(0xFF60A5FA))
 )
 
 @Composable

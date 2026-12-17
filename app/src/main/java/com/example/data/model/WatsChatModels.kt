@@ -20,11 +20,17 @@ enum class ThemeMode(val labelAr: String) {
 }
 
 enum class ChatWallpaperPreset(val labelAr: String, val lightColorHex: Long, val darkColorHex: Long) {
-    CLASSIC("واتساب الكلاسيكي", 0xFFEFEAE2L, 0xFF0B141AL),
+    CLASSIC("أزرق ليلي وأبيض ناصع", 0xFFFFFFFFL, 0xFF060D1EL),
     TELEGRAM_BLUE("تيليجرام الأزرق", 0xFFE3F2FDL, 0xFF0E1621L),
     EMERALD_MINT("نعناع زمردي", 0xFFE6F4EAL, 0xFF091B16L),
     WARM_SAND("رملي دافئ", 0xFFF7EFE5L, 0xFF1A1612L),
     MIDNIGHT_SLATE("داكن أنيق", 0xFFECEFF4L, 0xFF111827L)
+}
+
+enum class SmartDndMode(val labelAr: String, val shortHintAr: String) {
+    OFF("متاح (الكل)", "استقبال جميع التنبيهات كالمعتاد"),
+    FOCUS_URGENT_ONLY("عدم المقاطعة الذكي", "يسمح فقط بالرسائل العاجلة أو ذات المفتاح"),
+    DEEP_SILENCE("وضع الصمت العميق", "تركيز كامل بدون أي مقاطعة")
 }
 
 @Keep
@@ -162,6 +168,22 @@ data class ChatMessage(
     val readBy: List<String> = emptyList(),
     val starredBy: List<String> = emptyList(),
     val deleted: Boolean = false,
+    // Phase 1 Smart Conversations fields
+    val moodCondition: String? = null,
+    val releaseAtMillis: Long? = null,
+    val unlockedBy: List<String> = emptyList(),
+    val vaultHiddenBy: List<String> = emptyList(),
+    val endingOptions: List<String> = emptyList(),
+    val endingOutcomes: List<String> = emptyList(),
+    val chosenEndingIndex: Long? = null,
+    val chosenEndingBy: String? = null,
+    val parentThreadId: String? = null,
+    val sequenceSteps: List<String> = emptyList(),
+    val sequenceUnlockedCount: Long = 1L,
+    val lockHint: String? = null,
+    val lockKeySalt: String? = null,
+    val lockKeyHash: String? = null,
+    val isUrgentKey: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
     @get:Exclude val isPendingWrite: Boolean = false
@@ -205,4 +227,90 @@ data class CustomSticker(
     val id: String,
     val base64: String,
     val label: String = ""
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SocialPost(
+    @DocumentId val id: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val authorHandle: String = "",
+    val authorPhotoUrl: String? = null,
+    val authorPhotoBase64: String? = null,
+    val sectionType: String = "community", // "community" | "media" | "reel"
+    val caption: String = "",
+    val mediaImagesBase64: List<String> = emptyList(),
+    val videoUri: String? = null,
+    val reelAudioTitle: String? = null,
+    val groupId: String? = null,
+    val groupName: String? = null,
+    val categoryTag: String = "عام",
+    val sharedFromTitle: String? = null,
+    val likedBy: List<String> = emptyList(),
+    val reactionCounts: Map<String, Long> = emptyMap(),
+    val savedBy: List<String> = emptyList(),
+    val commentCount: Long = 0L,
+    val shareCount: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SocialComment(
+    @DocumentId val id: String = "",
+    val postId: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val authorHandle: String = "",
+    val authorPhotoBase64: String? = null,
+    val text: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SocialStory(
+    @DocumentId val id: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val authorPhotoBase64: String? = null,
+    val mediaType: String = "text", // "text" | "image" | "video"
+    val imageBase64: String? = null,
+    val videoUri: String? = null,
+    val text: String = "",
+    val backgroundHex: String = "#0B2559",
+    val seenBy: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SocialGroup(
+    @DocumentId val id: String = "",
+    val name: String = "",
+    val description: String = "",
+    val category: String = "عام",
+    val coverHex: String = "#1D4ED8",
+    val creatorId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val memberCount: Long = 1L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SocialFollow(
+    @DocumentId val id: String = "",
+    val followerUid: String = "",
+    val targetUid: String = "",
+    val followerName: String = "",
+    val targetName: String = "",
+    val targetHandle: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )

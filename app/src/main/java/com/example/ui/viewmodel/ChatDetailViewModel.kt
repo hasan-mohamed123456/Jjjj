@@ -12,6 +12,7 @@ import com.example.data.model.Contact
 import com.example.data.model.UiState
 import com.example.data.network.WebSocketChatClient
 import com.example.data.network.WebSocketStatusInfo
+import com.example.data.preferences.SmartMessageCrypto
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -298,6 +299,130 @@ class ChatDetailViewModel(
         )
     }
 
+    fun sendMoodDelayedMessage(
+        chatThread: ChatThread,
+        senderName: String,
+        text: String,
+        moodCondition: String,
+        delayMinutes: Int = 0,
+        hideInVault: Boolean = false
+    ) {
+        val releaseAt = if (delayMinutes > 0) System.currentTimeMillis() + delayMinutes * 60_000L else null
+        sendRichDraft(
+            chatThread = chatThread,
+            senderName = senderName,
+            draft = MessageContentDraft(
+                messageType = "mood_delayed",
+                text = text,
+                moodCondition = moodCondition,
+                releaseAtMillis = releaseAt,
+                initialVaultHidden = hideInVault
+            )
+        )
+    }
+
+    fun sendMultiEndingMessage(
+        chatThread: ChatThread,
+        senderName: String,
+        introText: String,
+        options: List<String>,
+        outcomes: List<String>
+    ) {
+        sendRichDraft(
+            chatThread = chatThread,
+            senderName = senderName,
+            draft = MessageContentDraft(
+                messageType = "multi_ending",
+                text = introText,
+                endingOptions = options,
+                endingOutcomes = outcomes
+            )
+        )
+    }
+
+    fun sendSequenceMessage(
+        chatThread: ChatThread,
+        senderName: String,
+        title: String,
+        steps: List<String>
+    ) {
+        sendRichDraft(
+            chatThread = chatThread,
+            senderName = senderName,
+            draft = MessageContentDraft(
+                messageType = "sequence",
+                text = title.ifBlank { steps.firstOrNull().orEmpty() },
+                sequenceSteps = steps
+            )
+        )
+    }
+
+    fun sendKeyLockedMessage(
+        chatThread: ChatThread,
+        senderName: String,
+        secretText: String,
+        hint: String,
+        secretKey: String,
+        isUrgent: Boolean = false,
+        hideInVault: Boolean = false
+    ) {
+        val salt = SmartMessageCrypto.generateSaltHex()
+        val hash = SmartMessageCrypto.hashSecretKey(salt, secretKey)
+        sendRichDraft(
+            chatThread = chatThread,
+            senderName = senderName,
+            draft = MessageContentDraft(
+                messageType = "key_locked",
+                text = secretText,
+                lockHint = hint,
+                lockKeySalt = salt,
+                lockKeyHash = hash,
+                isUrgentKey = isUrgent,
+                initialVaultHidden = hideInVault
+            )
+        )
+    }
+
+    fun sendSubThreadMessage(
+        chatThread: ChatThread,
+        senderName: String,
+        parentMessageId: String,
+        text: String
+    ) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        sendRichDraft(
+            chatThread = chatThread,
+            senderName = senderName,
+            draft = MessageContentDraft(
+                messageType = "text",
+                text = clean,
+                parentThreadId = parentMessageId
+            )
+        )
+    }
+
+    fun sendSpecialFlaggedText(
+        chatThread: ChatThread,
+        senderName: String,
+        text: String,
+        hideInVault: Boolean,
+        isUrgent: Boolean
+    ) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        sendRichDraft(
+            chatThread = chatThread,
+            senderName = senderName,
+            draft = MessageContentDraft(
+                messageType = "text",
+                text = clean,
+                initialVaultHidden = hideInVault,
+                isUrgentKey = isUrgent
+            )
+        )
+    }
+
     private fun sendRichDraft(chatThread: ChatThread, senderName: String, draft: MessageContentDraft) {
         if (_isSending.value) return
         val reply = _replyingTo.value
@@ -402,6 +527,65 @@ class ChatDetailViewModel(
         viewModelScope.launch {
             repository.toggleStarMessage(chatId, message)
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر تمييز الرسالة") }
+        }
+    }
+
+    fun unlockMoodMessage(message: ChatMessage) {
+        val releaseAt = message.releaseAtMillis
+        if (releaseAt != null && System.currentTimeMillis() < releaseAt) {
+            val minsLeft = ((releaseAt - System.currentTimeMillis()) / 60_000L).coerceAtLeast(1L)
+            _events.tryEmit("الرسالة مؤجلة حتى يكتمل الشرط الزمني (متبقٍ ~ $minsLeft دقيقة)")
+            return
+        }
+        viewModelScope.launch {
+            repository.unlockSmartMessage(chatId, message)
+                .onSuccess { _events.tryEmit("تم فتح الرسالة الشعورية 💌") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر فتح الرسالة") }
+        }
+    }
+
+    fun verifyAndUnlockKeyMessage(message: ChatMessage, enteredKey: String, onResult: (Boolean) -> Unit = {}) {
+        val salt = message.lockKeySalt.orEmpty()
+        val expectedHash = message.lockKeyHash.orEmpty()
+        if (salt.isBlank() || expectedHash.isBlank() || !SmartMessageCrypto.verifySecretKey(salt, enteredKey, expectedHash)) {
+            onResult(false)
+            _events.tryEmit("المفتاح غير صحيح، راجع التلميح")
+            return
+        }
+        viewModelScope.launch {
+            repository.unlockSmartMessage(chatId, message)
+                .onSuccess {
+                    onResult(true)
+                    _events.tryEmit("تم فتح الرسالة بالمفتاح 🔑")
+                }
+                .onFailure {
+                    onResult(false)
+                    _events.tryEmit(it.localizedMessage ?: "تعذر فتح الرسالة")
+                }
+        }
+    }
+
+    fun toggleVaultHidden(message: ChatMessage, hide: Boolean) {
+        viewModelScope.launch {
+            repository.toggleVaultHidden(chatId, message, hide)
+                .onSuccess {
+                    _events.tryEmit(if (hide) "تم نقل الرسالة إلى صندوق المخفية 🔐" else "تمت إعادة الرسالة للمحادثة")
+                }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر تحديث صندوق المخفية") }
+        }
+    }
+
+    fun chooseMessageEnding(message: ChatMessage, optionIndex: Int) {
+        viewModelScope.launch {
+            repository.chooseMessageEnding(chatId, message, optionIndex)
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر اختيار النهاية") }
+        }
+    }
+
+    fun advanceMessageSequence(message: ChatMessage) {
+        viewModelScope.launch {
+            repository.advanceMessageSequence(chatId, message)
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر عرض الخطوة التالية") }
         }
     }
 

@@ -4,11 +4,16 @@
     <string name="welcome_subtitle">تواصل مع أصدقائك وعائلتك بسرعة وأمان عبر الرسائل الفورية، الحالات، والمكالمات.</string>
     <string name="sign_in_with_google">المتابعة باستخدام Google</string>
     <string name="encrypted_badge">مزامنة سحابية آمنة وفورية</string>
-    <string name="tab_chats">الدردشات</string>
+    <string name="tab_chats">الدردشة</string>
     <string name="tab_contacts">جهات الاتصال</string>
     <string name="tab_updates">المستجدات</string>
     <string name="tab_calls">المكالمات</string>
     <string name="tab_settings">الإعدادات</string>
+    <string name="tab_community">المجتمع</string>
+    <string name="tab_media">الصور</string>
+    <string name="tab_reels">الريلز</string>
+    <string name="tab_explore">استكشف</string>
+    <string name="tab_social_profile">ملفي</string>
     <string name="contacts_title">جهات الاتصال</string>
     <string name="search_contacts_hint">ابحث بالاسم أو المعرّف أو الحالة…</string>
     <string name="search_chats_hint">ابحث في الدردشات أو الرسائل…</string>

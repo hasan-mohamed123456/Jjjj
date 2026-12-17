@@ -72,7 +72,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import androidx.compose.foundation.BorderStroke
 import com.example.data.model.ChatThread
+import com.example.data.model.SmartDndMode
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.ui.components.MessageStatusTicks
@@ -88,6 +90,8 @@ fun ChatsListScreen(
     currentUserId: String,
     userProfileState: UiState<UserProfile?>,
     chatsState: UiState<List<ChatThread>>,
+    smartDndMode: SmartDndMode = SmartDndMode.OFF,
+    onOpenSmartDnd: () -> Unit = {},
     onOpenChat: (String) -> Unit,
     onOpenSelfChat: () -> Unit,
     onOpenNewChatSheet: () -> Unit,
@@ -122,6 +126,20 @@ fun ChatsListScreen(
                 containerColor = watsColors.topBarContainer
             ),
             actions = {
+                IconButton(
+                    onClick = onOpenSmartDnd,
+                    modifier = Modifier.testTag("smart_dnd_toggle_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.NotificationsOff,
+                        contentDescription = "وضع عدم المقاطعة الذكي: ${smartDndMode.labelAr}",
+                        tint = if (smartDndMode == SmartDndMode.OFF) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.tertiary
+                        }
+                    )
+                }
                 IconButton(
                     onClick = {
                         searchExpanded = !searchExpanded
@@ -253,13 +271,53 @@ fun ChatsListScreen(
 
         HorizontalDivider(color = watsColors.divider, thickness = 0.7.dp)
 
-        if (profile != null && profile.handle.isNotBlank()) {
+        if (smartDndMode != SmartDndMode.OFF) {
             Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+                onClick = onOpenSmartDnd,
+                color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.30f)),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(14.dp)
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .testTag("smart_dnd_active_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.NotificationsOff,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = smartDndMode.labelAr,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.tertiary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = smartDndMode.shortHintAr,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        if (profile != null && profile.handle.isNotBlank()) {
+            Surface(
+                color = watsColors.glassSurface,
+                border = BorderStroke(1.dp, watsColors.glassBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(16.dp)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -417,26 +475,35 @@ private fun ChatThreadRow(
     val isSecret = chat.chatType == "secret"
     val isSentByMe = chat.lastMessageSenderId == currentUserId && chat.lastMessageType != "system"
 
-    Row(
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = watsColors.glassSurface,
+        border = BorderStroke(1.dp, watsColors.glassBorder),
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(20.dp))
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .testTag("chat_row_${chat.id}"),
-        verticalAlignment = Alignment.CenterVertically
+            .testTag("chat_row_${chat.id}")
     ) {
-        UserAvatar(
-            name = title,
-            photoUrl = photoUrl,
-            isGroup = isGroup,
-            isSelf = isSelf,
-            isChannel = isChannel,
-            isSecret = isSecret,
-            size = 54.dp
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            UserAvatar(
+                name = title,
+                photoUrl = photoUrl,
+                isGroup = isGroup,
+                isSelf = isSelf,
+                isChannel = isChannel,
+                isSecret = isSecret,
+                size = 54.dp
+            )
 
         Spacer(modifier = Modifier.width(14.dp))
 
@@ -525,6 +592,7 @@ private fun ChatThreadRow(
                 UnreadCountBadge(count = unread)
             }
         }
+    }
     }
 }
 

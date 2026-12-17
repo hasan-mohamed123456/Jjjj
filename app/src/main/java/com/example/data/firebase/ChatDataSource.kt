@@ -4,6 +4,11 @@ import com.example.data.model.CallRecord
 import com.example.data.model.ChatMessage
 import com.example.data.model.ChatThread
 import com.example.data.model.Contact
+import com.example.data.model.SocialComment
+import com.example.data.model.SocialFollow
+import com.example.data.model.SocialGroup
+import com.example.data.model.SocialPost
+import com.example.data.model.SocialStory
 import com.example.data.model.StatusUpdate
 import com.example.data.model.UserProfile
 import kotlinx.coroutines.flow.Flow
@@ -23,7 +28,19 @@ data class MessageContentDraft(
     val locationLng: Double? = null,
     val sharedContactName: String? = null,
     val sharedContactHandle: String? = null,
-    val forwardedFromName: String? = null
+    val forwardedFromName: String? = null,
+    // Phase 1 Smart Conversations fields
+    val moodCondition: String? = null,
+    val releaseAtMillis: Long? = null,
+    val endingOptions: List<String> = emptyList(),
+    val endingOutcomes: List<String> = emptyList(),
+    val parentThreadId: String? = null,
+    val sequenceSteps: List<String> = emptyList(),
+    val lockHint: String? = null,
+    val lockKeySalt: String? = null,
+    val lockKeyHash: String? = null,
+    val initialVaultHidden: Boolean = false,
+    val isUrgentKey: Boolean = false
 )
 
 interface ChatDataSource {
@@ -110,6 +127,10 @@ interface ChatDataSource {
     suspend fun votePoll(chatId: String, message: ChatMessage, optionIndex: Int): Result<Unit>
     suspend fun toggleReaction(chatId: String, message: ChatMessage, emoji: String): Result<Unit>
     suspend fun toggleStarMessage(chatId: String, message: ChatMessage): Result<Unit>
+    suspend fun unlockSmartMessage(chatId: String, message: ChatMessage): Result<Unit>
+    suspend fun toggleVaultHidden(chatId: String, message: ChatMessage, hide: Boolean): Result<Unit>
+    suspend fun chooseMessageEnding(chatId: String, message: ChatMessage, optionIndex: Int): Result<Unit>
+    suspend fun advanceMessageSequence(chatId: String, message: ChatMessage): Result<Unit>
     suspend fun deleteMessageForEveryone(chatId: String, message: ChatMessage): Result<Unit>
 
     suspend fun postStatus(
@@ -141,4 +162,67 @@ interface ChatDataSource {
 
     suspend fun endCall(callId: String, durationSeconds: Long): Result<Unit>
     suspend fun deleteCall(callId: String): Result<Unit>
+
+    // --- UNIFIED SOCIAL PLATFORM (Sections 2-6) ---
+
+    fun observeSocialPosts(): Flow<List<SocialPost>>
+    fun observePostComments(postId: String): Flow<List<SocialComment>>
+    fun observeSocialStories(): Flow<List<SocialStory>>
+    fun observeSocialGroups(): Flow<List<SocialGroup>>
+    fun observeSocialFollows(): Flow<List<SocialFollow>>
+
+    suspend fun createSocialPost(
+        author: UserProfile,
+        sectionType: String,
+        caption: String,
+        mediaImagesBase64: List<String> = emptyList(),
+        videoUri: String? = null,
+        reelAudioTitle: String? = null,
+        groupId: String? = null,
+        groupName: String? = null,
+        categoryTag: String = "عام",
+        sharedFromTitle: String? = null
+    ): Result<SocialPost>
+
+    suspend fun togglePostReaction(post: SocialPost, reactionKey: String): Result<Unit>
+    suspend fun toggleSavePost(post: SocialPost): Result<Unit>
+    suspend fun addSocialComment(post: SocialPost, author: UserProfile, text: String): Result<Unit>
+    suspend fun sharePostToChat(
+        post: SocialPost,
+        chat: ChatThread,
+        senderName: String
+    ): Result<Unit>
+    suspend fun crossPostToSection(
+        post: SocialPost,
+        targetSection: String,
+        author: UserProfile
+    ): Result<SocialPost>
+    suspend fun deleteSocialPost(postId: String): Result<Unit>
+
+    suspend fun createSocialStory(
+        author: UserProfile,
+        mediaType: String,
+        text: String,
+        backgroundHex: String = "#0B2559",
+        imageBase64: String? = null,
+        videoUri: String? = null
+    ): Result<Unit>
+    suspend fun markSocialStorySeen(story: SocialStory): Result<Unit>
+    suspend fun deleteSocialStory(storyId: String): Result<Unit>
+
+    suspend fun createSocialGroup(
+        creator: UserProfile,
+        name: String,
+        description: String,
+        category: String = "عام",
+        coverHex: String = "#1D4ED8"
+    ): Result<SocialGroup>
+    suspend fun toggleJoinSocialGroup(group: SocialGroup): Result<Unit>
+
+    suspend fun toggleFollowUser(
+        follower: UserProfile,
+        targetUid: String,
+        targetName: String,
+        targetHandle: String
+    ): Result<Boolean>
 }

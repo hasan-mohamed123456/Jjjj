@@ -14,10 +14,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -37,6 +40,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -47,15 +51,20 @@ import androidx.compose.material.icons.automirrored.filled.Forward
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.EnhancedEncryption
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
@@ -114,6 +123,7 @@ import com.example.data.model.ChatThread
 import com.example.data.model.ChatWallpaperPreset
 import com.example.data.model.Contact
 import com.example.data.model.CustomSticker
+import com.example.data.model.SmartDndMode
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.network.WebSocketStatus
@@ -125,11 +135,21 @@ import com.example.ui.components.ContactSharePickerDialog
 import com.example.ui.components.EditMessageDialog
 import com.example.ui.components.EmojiAndStickerTray
 import com.example.ui.components.ForwardMessageDialog
+import com.example.ui.components.HiddenVaultBottomSheet
+import com.example.ui.components.InteractiveTimelineArchiveSheet
+import com.example.ui.components.KeyLockedComposerDialog
 import com.example.ui.components.LocationShareDialog
 import com.example.ui.components.MessageStatusTicks
+import com.example.ui.components.MoodDelayedComposerDialog
+import com.example.ui.components.MultiEndingComposerDialog
 import com.example.ui.components.PollCreatorDialog
 import com.example.ui.components.RichMessageBody
+import com.example.ui.components.SequenceComposerDialog
+import com.example.ui.components.SmartFeaturePickerSheet
+import com.example.ui.components.SpecialFlaggedComposerDialog
 import com.example.ui.components.StickerMakerSheet
+import com.example.ui.components.SubChatBottomSheet
+import com.example.ui.components.SubChatThreadPill
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VoiceNotePlayer
 import com.example.ui.components.VoiceNoteRecorder
@@ -141,6 +161,7 @@ import com.example.ui.components.formatMessageTime
 import com.example.ui.components.formatTimerLabel
 import com.example.ui.theme.LocalWatsChatColors
 import com.example.ui.theme.StarGold
+import com.example.ui.theme.VaultViolet
 import com.example.ui.viewmodel.ChatDetailViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -160,6 +181,10 @@ fun ChatDetailScreen(
     customStickers: List<CustomSticker> = emptyList(),
     webSocketUrl: String = "",
     webSocketEnabled: Boolean = false,
+    smartDndMode: SmartDndMode = SmartDndMode.OFF,
+    vaultPasscode: String? = null,
+    onSetVaultPasscode: (String?) -> Unit = {},
+    onOpenSmartDnd: () -> Unit = {},
     onSaveWebSocketConfig: (url: String, enabled: Boolean) -> Unit = { _, _ -> },
     onAddCustomSticker: (base64: String, label: String, onSaved: (CustomSticker) -> Unit) -> Unit = { _, _, _ -> },
     onDeleteCustomSticker: (String) -> Unit = {},
@@ -304,7 +329,34 @@ fun ChatDetailScreen(
         onClearChat = { chat -> viewModel.clearChat(chat) },
         onToggleReaction = { msg, emoji -> viewModel.toggleReaction(msg, emoji) },
         onToggleStar = { msg -> viewModel.toggleStar(msg) },
-        onDeleteForEveryone = { msg -> viewModel.deleteForEveryone(msg) }
+        onDeleteForEveryone = { msg -> viewModel.deleteForEveryone(msg) },
+        smartDndMode = smartDndMode,
+        vaultPasscode = vaultPasscode,
+        onSetVaultPasscode = onSetVaultPasscode,
+        onOpenSmartDnd = onOpenSmartDnd,
+        onSendMoodDelayed = { chat, text, mood, delayMins, hideVault ->
+            viewModel.sendMoodDelayedMessage(chat, senderDisplayName, text, mood, delayMins, hideVault)
+        },
+        onSendMultiEnding = { chat, intro, opts, outs ->
+            viewModel.sendMultiEndingMessage(chat, senderDisplayName, intro, opts, outs)
+        },
+        onSendSequence = { chat, title, steps ->
+            viewModel.sendSequenceMessage(chat, senderDisplayName, title, steps)
+        },
+        onSendKeyLocked = { chat, text, hint, key, urgent, hideVault ->
+            viewModel.sendKeyLockedMessage(chat, senderDisplayName, text, hint, key, urgent, hideVault)
+        },
+        onSendSubThreadMessage = { chat, parentId, text ->
+            viewModel.sendSubThreadMessage(chat, senderDisplayName, parentId, text)
+        },
+        onSendSpecialFlaggedText = { chat, text, hideVault, urgent ->
+            viewModel.sendSpecialFlaggedText(chat, senderDisplayName, text, hideVault, urgent)
+        },
+        onUnlockMoodMessage = { msg -> viewModel.unlockMoodMessage(msg) },
+        onVerifyAndUnlockKeyMessage = { msg, key -> viewModel.verifyAndUnlockKeyMessage(msg, key) },
+        onToggleVaultHidden = { msg, hide -> viewModel.toggleVaultHidden(msg, hide) },
+        onChooseMessageEnding = { msg, idx -> viewModel.chooseMessageEnding(msg, idx) },
+        onAdvanceMessageSequence = { msg -> viewModel.advanceMessageSequence(msg) }
     )
 }
 
@@ -354,7 +406,22 @@ fun ChatDetailContent(
     onClearChat: (ChatThread) -> Unit = {},
     onToggleReaction: (ChatMessage, String) -> Unit,
     onToggleStar: (ChatMessage) -> Unit,
-    onDeleteForEveryone: (ChatMessage) -> Unit
+    onDeleteForEveryone: (ChatMessage) -> Unit,
+    smartDndMode: SmartDndMode = SmartDndMode.OFF,
+    vaultPasscode: String? = null,
+    onSetVaultPasscode: (String?) -> Unit = {},
+    onOpenSmartDnd: () -> Unit = {},
+    onSendMoodDelayed: (ChatThread, String, String, Int, Boolean) -> Unit = { _, _, _, _, _ -> },
+    onSendMultiEnding: (ChatThread, String, List<String>, List<String>) -> Unit = { _, _, _, _ -> },
+    onSendSequence: (ChatThread, String, List<String>) -> Unit = { _, _, _ -> },
+    onSendKeyLocked: (ChatThread, String, String, String, Boolean, Boolean) -> Unit = { _, _, _, _, _, _ -> },
+    onSendSubThreadMessage: (ChatThread, String, String) -> Unit = { _, _, _ -> },
+    onSendSpecialFlaggedText: (ChatThread, String, Boolean, Boolean) -> Unit = { _, _, _, _ -> },
+    onUnlockMoodMessage: (ChatMessage) -> Unit = {},
+    onVerifyAndUnlockKeyMessage: (ChatMessage, String) -> Unit = { _, _ -> },
+    onToggleVaultHidden: (ChatMessage, Boolean) -> Unit = { _, _ -> },
+    onChooseMessageEnding: (ChatMessage, Int) -> Unit = { _, _ -> },
+    onAdvanceMessageSequence: (ChatMessage) -> Unit = {}
 ) {
     val watsColors = LocalWatsChatColors.current
     val clipboard = LocalClipboardManager.current
@@ -375,6 +442,15 @@ fun ChatDetailContent(
     var selectedMessageForMenu by remember { mutableStateOf<ChatMessage?>(null) }
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var forwardingMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var showSmartPicker by remember { mutableStateOf(false) }
+    var showMoodComposer by remember { mutableStateOf(false) }
+    var showMultiEndingComposer by remember { mutableStateOf(false) }
+    var showSequenceComposer by remember { mutableStateOf(false) }
+    var showKeyComposer by remember { mutableStateOf(false) }
+    var specialFlaggedVaultMode by remember { mutableStateOf<Boolean?>(null) }
+    var activeSubThreadParent by remember { mutableStateOf<ChatMessage?>(null) }
+    var showVaultSheet by remember { mutableStateOf(false) }
+    var showTimelineArchive by remember { mutableStateOf(false) }
 
     // Voice note recorder + player
     val voiceRecorder = remember(context) { VoiceNoteRecorder(context) }
@@ -433,25 +509,34 @@ fun ChatDetailContent(
     val listState = rememberLazyListState()
     val currentChat = (chatState as? UiState.Success)?.data
     val messageList = (messagesState as? UiState.Success)?.data.orEmpty()
+    val mainMessages = remember(messageList, currentUserId) {
+        messageList.filter { it.parentThreadId == null && currentUserId !in it.vaultHiddenBy }
+    }
+    val vaultMessages = remember(messageList, currentUserId) {
+        messageList.filter { !it.deleted && currentUserId in it.vaultHiddenBy }
+    }
+    val subThreadByParent = remember(messageList) {
+        messageList.filter { !it.deleted && it.parentThreadId != null }.groupBy { it.parentThreadId!! }
+    }
     var previousMessageCount by remember(currentChat?.id) { mutableIntStateOf(0) }
     val showScrollToBottom by remember {
         derivedStateOf { listState.canScrollForward }
     }
 
-    LaunchedEffect(currentChat?.id, messageList.size, readReceiptsEnabled) {
+    LaunchedEffect(currentChat?.id, mainMessages.size, readReceiptsEnabled) {
         if (currentChat != null) {
-            onMarkRead(currentChat, messageList)
+            onMarkRead(currentChat, mainMessages)
         }
-        if (messageList.isNotEmpty() && searchQuery.isBlank()) {
+        if (mainMessages.isNotEmpty() && searchQuery.isBlank()) {
             val isInitialLoad = previousMessageCount == 0
-            val sentByMe = messageList.lastOrNull()?.senderId == currentUserId
+            val sentByMe = mainMessages.lastOrNull()?.senderId == currentUserId
             if (isInitialLoad) {
-                listState.scrollToItem(messageList.lastIndex)
-            } else if (messageList.size > previousMessageCount && (!listState.canScrollForward || sentByMe)) {
-                listState.animateScrollToItem(messageList.lastIndex)
+                listState.scrollToItem(mainMessages.lastIndex)
+            } else if (mainMessages.size > previousMessageCount && (!listState.canScrollForward || sentByMe)) {
+                listState.animateScrollToItem(mainMessages.lastIndex)
             }
         }
-        previousMessageCount = messageList.size
+        previousMessageCount = mainMessages.size
     }
 
     val chatTitle = currentChat?.resolveTitle(currentUserId) ?: "المحادثة"
@@ -652,6 +737,119 @@ fun ChatDetailContent(
                     }
                 }
 
+                // Smart Tools Strip (Hidden Vault + Interactive Timeline Archive + Smart DND)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        onClick = { showVaultSheet = true },
+                        shape = RoundedCornerShape(20.dp),
+                        color = watsColors.glassSurface,
+                        border = BorderStroke(1.dp, VaultViolet.copy(alpha = 0.28f)),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("vault_open_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.EnhancedEncryption,
+                                contentDescription = "صندوق الرسائل المخفية",
+                                tint = VaultViolet,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "صندوق المخفية (${vaultMessages.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = VaultViolet,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = { showTimelineArchive = true },
+                        shape = RoundedCornerShape(20.dp),
+                        color = watsColors.glassSurface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("timeline_archive_open_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.History,
+                                contentDescription = "الأرشيف الزمني التفاعلي",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "الأرشيف الزمني",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = onOpenSmartDnd,
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (smartDndMode == SmartDndMode.OFF) {
+                            watsColors.glassSurface
+                        } else {
+                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (smartDndMode == SmartDndMode.OFF) watsColors.glassBorder
+                            else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.40f)
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("chat_smart_dnd_pill")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.NotificationsOff,
+                                contentDescription = "عدم المقاطعة الذكي",
+                                tint = if (smartDndMode == SmartDndMode.OFF) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.tertiary
+                                },
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = smartDndMode.labelAr,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (smartDndMode == SmartDndMode.OFF) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.tertiary
+                                },
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+
                 // Messages List
                 Box(modifier = Modifier.weight(1f)) {
                     when (messagesState) {
@@ -671,19 +869,21 @@ fun ChatDetailContent(
                             )
                         }
                         is UiState.Success -> {
-                            val displayedMessages = remember(messageList, searchQuery) {
+                            val displayedMessages = remember(mainMessages, searchQuery) {
                                 val q = searchQuery.trim().lowercase()
-                                if (q.isEmpty()) messageList
-                                else messageList.filter {
+                                if (q.isEmpty()) mainMessages
+                                else mainMessages.filter {
                                     it.text.lowercase().contains(q) ||
                                         it.pollQuestion.orEmpty().lowercase().contains(q) ||
-                                        it.fileName.orEmpty().lowercase().contains(q)
+                                        it.fileName.orEmpty().lowercase().contains(q) ||
+                                        it.moodCondition.orEmpty().lowercase().contains(q)
                                 }
                             }
                             if (displayedMessages.isEmpty()) {
                                 Surface(
-                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                                    shape = RoundedCornerShape(16.dp),
+                                    color = watsColors.glassSurface,
+                                    border = BorderStroke(1.dp, watsColors.glassBorder),
+                                    shape = RoundedCornerShape(18.dp),
                                     modifier = Modifier
                                         .align(Alignment.Center)
                                         .padding(24.dp)
@@ -692,7 +892,7 @@ fun ChatDetailContent(
                                         text = if (isChannelReadOnly) {
                                             "لا توجد منشورات في هذه القناة بعد."
                                         } else {
-                                            "اكتب رسالتك الأولى أدناه، أو أرسل صوتاً، ملصقاً، استطلاعاً أو ملفاً!"
+                                            "اكتب رسالتك الأولى أدناه، أو جرّب أيقونة ✨ للمحادثات الذكية!"
                                         },
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -718,6 +918,7 @@ fun ChatDetailContent(
                                         } else {
                                             null
                                         }
+                                        val subRepliesCount = subThreadByParent[msg.id]?.size ?: 0
                                         Column(modifier = Modifier.fillMaxWidth()) {
                                             if (index == 0 || currentDayKey != previousDayKey) {
                                                 DayDividerChip(
@@ -732,6 +933,8 @@ fun ChatDetailContent(
                                                 memberCount = currentChat?.memberUids?.size ?: 1,
                                                 isPlayingAudio = playingAudioId == msg.id,
                                                 audioProgress = if (playingAudioId == msg.id) playingAudioProgress else 0f,
+                                                subThreadCount = subRepliesCount,
+                                                onOpenSubThread = { activeSubThreadParent = msg },
                                                 onTogglePlayAudio = {
                                                     msg.audioBase64?.let { b64 ->
                                                         voicePlayer.togglePlay(msg.id, b64)
@@ -739,6 +942,10 @@ fun ChatDetailContent(
                                                 },
                                                 onVotePoll = { optIdx -> onVotePoll(msg, optIdx) },
                                                 onContactCardClick = onOpenSharedContact,
+                                                onUnlockMood = { onUnlockMoodMessage(msg) },
+                                                onChooseEnding = { optIdx -> onChooseMessageEnding(msg, optIdx) },
+                                                onAdvanceSequence = { onAdvanceMessageSequence(msg) },
+                                                onVerifyKeyUnlock = { entered -> onVerifyAndUnlockKeyMessage(msg, entered) },
                                                 onLongClick = { selectedMessageForMenu = msg }
                                             )
                                         }
@@ -940,7 +1147,8 @@ fun ChatDetailContent(
                         } else {
                             Surface(
                                 shape = RoundedCornerShape(26.dp),
-                                color = MaterialTheme.colorScheme.surface,
+                                color = watsColors.glassSurface,
+                                border = BorderStroke(1.dp, watsColors.glassBorder),
                                 shadowElevation = 2.dp,
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -948,6 +1156,17 @@ fun ChatDetailContent(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.padding(horizontal = 4.dp)
                                 ) {
+                                    IconButton(
+                                        onClick = { showSmartPicker = true },
+                                        enabled = !isSendingImage && currentChat != null,
+                                        modifier = Modifier.testTag("smart_composer_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.AutoAwesome,
+                                            contentDescription = "المحادثات الذكية",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                     IconButton(
                                         onClick = { showEmojiTray = !showEmojiTray },
                                         modifier = Modifier.testTag("composer_emoji_button")
@@ -1162,6 +1381,28 @@ fun ChatDetailContent(
                         selectedMessageForMenu = null
                     }
                 )
+                if (!msg.deleted && currentChat != null) {
+                    ListItem(
+                        headlineContent = { Text("بدء محادثة داخل محادثة (نقاش فرعي)") },
+                        leadingContent = { Icon(Icons.Filled.Forum, contentDescription = null) },
+                        modifier = Modifier
+                            .clickable {
+                                activeSubThreadParent = msg
+                                selectedMessageForMenu = null
+                            }
+                            .testTag("msg_action_subchat")
+                    )
+                    ListItem(
+                        headlineContent = { Text("إخفاء في صندوق المخفية") },
+                        leadingContent = { Icon(Icons.Filled.EnhancedEncryption, contentDescription = null, tint = VaultViolet) },
+                        modifier = Modifier
+                            .clickable {
+                                onToggleVaultHidden(msg, true)
+                                selectedMessageForMenu = null
+                            }
+                            .testTag("msg_action_vault_hide")
+                    )
+                }
                 if (msg.text.isNotBlank() && !msg.deleted) {
                     ListItem(
                         headlineContent = { Text("نسخ النص") },
@@ -1315,6 +1556,108 @@ fun ChatDetailContent(
             }
         )
     }
+
+    if (showSmartPicker) {
+        SmartFeaturePickerSheet(
+            onDismiss = { showSmartPicker = false },
+            onPickMoodDelayed = { showMoodComposer = true },
+            onPickMultiEnding = { showMultiEndingComposer = true },
+            onPickSequence = { showSequenceComposer = true },
+            onPickKeyLocked = { showKeyComposer = true },
+            onPickVaultMessage = { specialFlaggedVaultMode = true },
+            onPickUrgentMessage = { specialFlaggedVaultMode = false }
+        )
+    }
+
+    if (showMoodComposer && currentChat != null) {
+        MoodDelayedComposerDialog(
+            onDismiss = { showMoodComposer = false },
+            onSend = { text, mood, delayMins, hideVault ->
+                onSendMoodDelayed(currentChat, text, mood, delayMins, hideVault)
+                showMoodComposer = false
+            }
+        )
+    }
+
+    if (showMultiEndingComposer && currentChat != null) {
+        MultiEndingComposerDialog(
+            onDismiss = { showMultiEndingComposer = false },
+            onSend = { intro, opts, outs ->
+                onSendMultiEnding(currentChat, intro, opts, outs)
+                showMultiEndingComposer = false
+            }
+        )
+    }
+
+    if (showSequenceComposer && currentChat != null) {
+        SequenceComposerDialog(
+            onDismiss = { showSequenceComposer = false },
+            onSend = { title, steps ->
+                onSendSequence(currentChat, title, steps)
+                showSequenceComposer = false
+            }
+        )
+    }
+
+    if (showKeyComposer && currentChat != null) {
+        KeyLockedComposerDialog(
+            onDismiss = { showKeyComposer = false },
+            onSend = { text, hint, key, urgent, hideVault ->
+                onSendKeyLocked(currentChat, text, hint, key, urgent, hideVault)
+                showKeyComposer = false
+            }
+        )
+    }
+
+    if (specialFlaggedVaultMode != null && currentChat != null) {
+        val vaultMode = specialFlaggedVaultMode!!
+        SpecialFlaggedComposerDialog(
+            isVaultMode = vaultMode,
+            onDismiss = { specialFlaggedVaultMode = null },
+            onSend = { text ->
+                onSendSpecialFlaggedText(currentChat, text, vaultMode, !vaultMode)
+                specialFlaggedVaultMode = null
+            }
+        )
+    }
+
+    activeSubThreadParent?.let { parentMsg ->
+        if (currentChat != null) {
+            SubChatBottomSheet(
+                parentMessage = parentMsg,
+                subMessages = subThreadByParent[parentMsg.id].orEmpty(),
+                currentUserId = currentUserId,
+                onDismiss = { activeSubThreadParent = null },
+                onSendSubMessage = { subText ->
+                    onSendSubThreadMessage(currentChat, parentMsg.id, subText)
+                }
+            )
+        }
+    }
+
+    if (showVaultSheet) {
+        HiddenVaultBottomSheet(
+            vaultMessages = vaultMessages,
+            configuredPasscode = vaultPasscode,
+            onSetPasscode = onSetVaultPasscode,
+            onRestoreMessage = { msg -> onToggleVaultHidden(msg, false) },
+            onDismiss = { showVaultSheet = false }
+        )
+    }
+
+    if (showTimelineArchive) {
+        InteractiveTimelineArchiveSheet(
+            messages = messageList,
+            currentUserId = currentUserId,
+            onDismiss = { showTimelineArchive = false },
+            onJumpToMessage = { target ->
+                val targetIndex = mainMessages.indexOfFirst { it.id == target.id }
+                if (targetIndex >= 0) {
+                    scope.launch { listState.animateScrollToItem(targetIndex) }
+                }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1327,9 +1670,15 @@ private fun MessageBubbleItem(
     memberCount: Int,
     isPlayingAudio: Boolean,
     audioProgress: Float,
+    subThreadCount: Int = 0,
+    onOpenSubThread: () -> Unit = {},
     onTogglePlayAudio: () -> Unit,
     onVotePoll: (Int) -> Unit,
     onContactCardClick: (String, String) -> Unit,
+    onUnlockMood: () -> Unit = {},
+    onChooseEnding: (Int) -> Unit = {},
+    onAdvanceSequence: () -> Unit = {},
+    onVerifyKeyUnlock: (String) -> Unit = {},
     onLongClick: () -> Unit
 ) {
     val watsColors = LocalWatsChatColors.current
@@ -1343,9 +1692,9 @@ private fun MessageBubbleItem(
     }
     val alignment = if (isMine) Alignment.End else Alignment.Start
     val bubbleShape = if (isMine) {
-        RoundedCornerShape(topStart = 16.dp, topEnd = 4.dp, bottomStart = 16.dp, bottomEnd = 16.dp)
+        RoundedCornerShape(topStart = 20.dp, topEnd = 6.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
     } else {
-        RoundedCornerShape(topStart = 4.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 16.dp)
+        RoundedCornerShape(topStart = 6.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
     }
     val isReadByOthers = message.readBy.any { it != currentUserId } || memberCount <= 1
     val isStarred = currentUserId in message.starredBy
@@ -1357,6 +1706,7 @@ private fun MessageBubbleItem(
         Surface(
             color = bubbleColor,
             shape = bubbleShape,
+            border = if (isSticker) null else BorderStroke(1.dp, watsColors.glassBorder),
             shadowElevation = if (isSticker) 0.dp else 1.dp,
             modifier = Modifier
                 .widthIn(max = 316.dp)
@@ -1423,8 +1773,22 @@ private fun MessageBubbleItem(
                     audioProgress = audioProgress,
                     onTogglePlayAudio = onTogglePlayAudio,
                     onVotePoll = onVotePoll,
-                    onContactCardClick = onContactCardClick
+                    onContactCardClick = onContactCardClick,
+                    onUnlockMood = onUnlockMood,
+                    onChooseEnding = onChooseEnding,
+                    onAdvanceSequence = onAdvanceSequence,
+                    onVerifyKeyUnlock = onVerifyKeyUnlock
                 )
+
+                if (subThreadCount > 0 && !message.deleted) {
+                    SubChatThreadPill(
+                        replyCount = subThreadCount,
+                        onClick = onOpenSubThread,
+                        modifier = Modifier
+                            .padding(top = 6.dp)
+                            .testTag("subchat_pill_${message.id}")
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(2.dp))
 

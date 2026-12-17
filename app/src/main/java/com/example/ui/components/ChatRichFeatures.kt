@@ -90,7 +90,11 @@ fun RichMessageBody(
     audioProgress: Float,
     onTogglePlayAudio: () -> Unit,
     onVotePoll: (Int) -> Unit,
-    onContactCardClick: (name: String, handle: String) -> Unit
+    onContactCardClick: (name: String, handle: String) -> Unit,
+    onUnlockMood: () -> Unit = {},
+    onChooseEnding: (Int) -> Unit = {},
+    onAdvanceSequence: () -> Unit = {},
+    onVerifyKeyUnlock: (String) -> Unit = {}
 ) {
     val watsColors = LocalWatsChatColors.current
     var spoilerRevealed by remember(message.id) { mutableStateOf(false) }
@@ -123,6 +127,29 @@ fun RichMessageBody(
             color = watsColors.bubbleTimestamp
         )
         return
+    }
+
+    if (message.messageType in setOf("mood_delayed", "multi_ending", "sequence", "key_locked")) {
+        SmartMessageBubbleContent(
+            message = message,
+            currentUserId = currentUserId,
+            onUnlockMood = onUnlockMood,
+            onChooseEnding = onChooseEnding,
+            onAdvanceSequence = onAdvanceSequence,
+            onVerifyKeyUnlock = onVerifyKeyUnlock
+        )
+        return
+    }
+
+    if (message.isUrgentKey) {
+        SmartMessageBubbleContent(
+            message = message,
+            currentUserId = currentUserId,
+            onUnlockMood = onUnlockMood,
+            onChooseEnding = onChooseEnding,
+            onAdvanceSequence = onAdvanceSequence,
+            onVerifyKeyUnlock = onVerifyKeyUnlock
+        )
     }
 
     when (message.messageType) {

@@ -1,6 +1,9 @@
 package com.example.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -14,59 +17,77 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.Call
-import androidx.compose.material.icons.outlined.Contacts
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Collections
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -89,17 +110,25 @@ import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.network.WebSocketChatClient
 import com.example.data.preferences.ThemePreferences
+import com.example.ui.auth.AuthMode
 import com.example.ui.auth.AuthScreen
+import com.example.ui.components.SmartDndDialog
 import com.example.ui.components.StickerMakerSheet
 import com.example.ui.screens.ActiveCallDialog
 import com.example.ui.screens.CallsScreen
 import com.example.ui.screens.ChatDetailScreen
 import com.example.ui.screens.ChatsListScreen
 import com.example.ui.screens.ContactsScreen
+import com.example.ui.screens.ExploreScreen
+import com.example.ui.screens.MediaGalleryScreen
 import com.example.ui.screens.NewChatMode
 import com.example.ui.screens.NewChatSheet
+import com.example.ui.screens.ReelsScreen
 import com.example.ui.screens.SettingsAndProfileScreen
+import com.example.ui.screens.SocialCommunityScreen
+import com.example.ui.screens.SocialProfileScreen
 import com.example.ui.screens.UpdatesScreen
+import com.example.ui.theme.LocalWatsChatColors
 import com.example.ui.theme.WatsChatTheme
 import com.example.ui.viewmodel.ChatDetailViewModel
 import com.example.ui.viewmodel.MainViewModel
@@ -110,14 +139,33 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
 private object Routes {
-    const val CHATS = "chats"
-    const val CONTACTS = "contacts"
-    const val UPDATES = "updates"
-    const val CALLS = "calls"
+    const val CHATS_HUB = "chats_hub"
+    const val COMMUNITY = "community"
+    const val MEDIA = "media"
+    const val REELS = "reels"
+    const val EXPLORE = "explore"
+    const val SOCIAL_PROFILE = "social_profile"
     const val SETTINGS = "settings"
     const val CHAT_DETAIL = "chat/{chatId}"
     fun chatDetail(chatId: String) = "chat/$chatId"
 }
+
+private data class TopSectionDest(
+    val route: String,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+private val TopSections = listOf(
+    TopSectionDest(Routes.CHATS_HUB, R.string.tab_chats, Icons.AutoMirrored.Filled.Chat, Icons.AutoMirrored.Outlined.Chat, "nav_chats"),
+    TopSectionDest(Routes.COMMUNITY, R.string.tab_community, Icons.Filled.Public, Icons.Outlined.Public, "nav_community"),
+    TopSectionDest(Routes.MEDIA, R.string.tab_media, Icons.Filled.Collections, Icons.Outlined.Collections, "nav_media"),
+    TopSectionDest(Routes.REELS, R.string.tab_reels, Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary, "nav_reels"),
+    TopSectionDest(Routes.EXPLORE, R.string.tab_explore, Icons.Filled.Explore, Icons.Outlined.Explore, "nav_explore"),
+    TopSectionDest(Routes.SOCIAL_PROFILE, R.string.tab_social_profile, Icons.Filled.AccountCircle, Icons.Outlined.AccountCircle, "nav_profile")
+)
 
 @Composable
 fun WatsChatRootApp() {
@@ -131,6 +179,7 @@ fun WatsChatRootApp() {
     }
 
     val localSession by themePreferences.localSessionProfile.collectAsStateWithLifecycle(initialValue = null)
+    val savedAccounts by themePreferences.registeredAccountProfiles.collectAsStateWithLifecycle(initialValue = emptyList())
     val scope = rememberCoroutineScope()
 
     WatsChatTheme(darkTheme = darkTheme) {
@@ -166,8 +215,16 @@ fun WatsChatRootApp() {
             }
             else -> {
                 AuthScreen(
+                    initialMode = AuthMode.SIGN_IN,
+                    savedAccounts = savedAccounts,
                     onAuthSuccess = {
                         currentUser = Firebase.auth.currentUser
+                    },
+                    onSignInWithCredentials = { identifier, password ->
+                        themePreferences.signInWithAccount(identifier, password)
+                    },
+                    onRegisterAccount = { profile, password ->
+                        themePreferences.registerAccount(profile, password)
                     },
                     onInstantRegister = { profile ->
                         scope.launch {
@@ -231,6 +288,10 @@ private fun AuthenticatedWatsChatShell(
     val chatsState by mainViewModel.chats.collectAsStateWithLifecycle()
     val statusesState by mainViewModel.statuses.collectAsStateWithLifecycle()
     val callsState by mainViewModel.calls.collectAsStateWithLifecycle()
+    val socialPostsState by mainViewModel.socialPosts.collectAsStateWithLifecycle()
+    val socialStoriesState by mainViewModel.socialStories.collectAsStateWithLifecycle()
+    val socialGroupsState by mainViewModel.socialGroups.collectAsStateWithLifecycle()
+    val socialFollowsState by mainViewModel.socialFollows.collectAsStateWithLifecycle()
     val activeCall by mainViewModel.activeCall.collectAsStateWithLifecycle()
     val isActionBusy by mainViewModel.isActionBusy.collectAsStateWithLifecycle()
     val themeMode by mainViewModel.themeMode.collectAsStateWithLifecycle()
@@ -243,6 +304,9 @@ private fun AuthenticatedWatsChatShell(
     val customStickers by mainViewModel.customStickers.collectAsStateWithLifecycle()
     val webSocketUrl by mainViewModel.webSocketUrl.collectAsStateWithLifecycle()
     val webSocketEnabled by mainViewModel.webSocketEnabled.collectAsStateWithLifecycle()
+    val smartDndMode by mainViewModel.smartDndMode.collectAsStateWithLifecycle()
+    val smartDndAutoReply by mainViewModel.smartDndAutoReply.collectAsStateWithLifecycle()
+    val vaultPasscode by mainViewModel.vaultPasscode.collectAsStateWithLifecycle()
 
     var pinUnlocked by remember(currentUserId) { mutableStateOf(false) }
 
@@ -276,15 +340,19 @@ private fun AuthenticatedWatsChatShell(
 
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = backStackEntry?.destination?.route ?: Routes.CHATS
-    val isTopLevelRoute = currentRoute in setOf(Routes.CHATS, Routes.CONTACTS, Routes.UPDATES, Routes.CALLS, Routes.SETTINGS)
+    val currentRoute = backStackEntry?.destination?.route ?: Routes.CHATS_HUB
+    val topRouteSet = remember { TopSections.map { it.route }.toSet() }
+    val isTopLevelRoute = currentRoute in topRouteSet
 
+    var chatHubSubTab by rememberSaveable { mutableIntStateOf(0) }
     var showNewChatSheet by remember { mutableStateOf(false) }
     var newChatInitialMode by remember { mutableStateOf(NewChatMode.MAIN) }
     var showStatusComposer by remember { mutableStateOf(false) }
     var showAddContactDialog by remember { mutableStateOf(false) }
     var showNewCallPicker by remember { mutableStateOf(false) }
     var showSettingsStickerMaker by remember { mutableStateOf(false) }
+    var showSmartDndDialog by remember { mutableStateOf(false) }
+    val watsColors = LocalWatsChatColors.current
 
     val contactsList = (contactsState as? UiState.Success)?.data.orEmpty()
     val chatsList = (chatsState as? UiState.Success)?.data.orEmpty()
@@ -292,6 +360,13 @@ private fun AuthenticatedWatsChatShell(
     val totalUnreadChats = remember(chatsList, currentUserId) {
         chatsList.count {
             currentUserId !in it.archivedBy && it.unreadCountFor(currentUserId) > 0
+        }
+    }
+
+    fun navigateTopSection(route: String) {
+        navController.navigate(route) {
+            popUpTo(Routes.CHATS_HUB) { inclusive = false }
+            launchSingleTop = true
         }
     }
 
@@ -303,147 +378,99 @@ private fun AuthenticatedWatsChatShell(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 if (isTopLevelRoute && !useNavigationRail) {
-                    NavigationBar {
-                        NavigationBarItem(
-                            selected = currentRoute == Routes.CHATS,
-                            onClick = {
-                                navController.navigate(Routes.CHATS) {
-                                    popUpTo(Routes.CHATS) { inclusive = false }
-                                    launchSingleTop = true
-                                }
-                            },
-                            icon = {
-                                BadgedBox(
-                                    badge = {
-                                        if (totalUnreadChats > 0) {
-                                            Badge { Text(totalUnreadChats.toString()) }
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        HorizontalDivider(color = watsColors.glassBorder, thickness = 0.8.dp)
+                        NavigationBar(
+                            containerColor = watsColors.glassSurface,
+                            tonalElevation = 0.dp
+                        ) {
+                            TopSections.forEach { dest ->
+                                val selected = currentRoute == dest.route
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navigateTopSection(dest.route) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    ),
+                                    icon = {
+                                        if (dest.route == Routes.CHATS_HUB) {
+                                            BadgedBox(
+                                                badge = {
+                                                    if (totalUnreadChats > 0) {
+                                                        Badge { Text(totalUnreadChats.toString()) }
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                    contentDescription = stringResource(dest.labelRes)
+                                                )
+                                            }
+                                        } else {
+                                            Icon(
+                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                contentDescription = stringResource(dest.labelRes)
+                                            )
                                         }
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = if (currentRoute == Routes.CHATS) Icons.AutoMirrored.Filled.Chat else Icons.AutoMirrored.Outlined.Chat,
-                                        contentDescription = stringResource(R.string.tab_chats)
-                                    )
-                                }
-                            },
-                            label = { Text(stringResource(R.string.tab_chats)) },
-                            modifier = Modifier.testTag("nav_chats")
-                        )
-                        NavigationBarItem(
-                            selected = currentRoute == Routes.CONTACTS,
-                            onClick = {
-                                navController.navigate(Routes.CONTACTS) {
-                                    popUpTo(Routes.CHATS)
-                                    launchSingleTop = true
-                                }
-                            },
-                            icon = {
-                                Icon(
-                                    imageVector = if (currentRoute == Routes.CONTACTS) Icons.Filled.Contacts else Icons.Outlined.Contacts,
-                                    contentDescription = stringResource(R.string.tab_contacts)
+                                    },
+                                    label = {
+                                        Text(
+                                            text = stringResource(dest.labelRes),
+                                            fontSize = 10.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    modifier = Modifier.testTag(dest.testTag)
                                 )
-                            },
-                            label = { Text(stringResource(R.string.tab_contacts)) },
-                            modifier = Modifier.testTag("nav_contacts")
-                        )
-                        NavigationBarItem(
-                            selected = currentRoute == Routes.UPDATES,
-                            onClick = {
-                                navController.navigate(Routes.UPDATES) {
-                                    popUpTo(Routes.CHATS)
-                                    launchSingleTop = true
-                                }
-                            },
-                            icon = {
-                                Icon(
-                                    imageVector = Icons.Filled.AutoAwesome,
-                                    contentDescription = stringResource(R.string.tab_updates)
-                                )
-                            },
-                            label = { Text(stringResource(R.string.tab_updates)) },
-                            modifier = Modifier.testTag("nav_updates")
-                        )
-                        NavigationBarItem(
-                            selected = currentRoute == Routes.CALLS,
-                            onClick = {
-                                navController.navigate(Routes.CALLS) {
-                                    popUpTo(Routes.CHATS)
-                                    launchSingleTop = true
-                                }
-                            },
-                            icon = {
-                                Icon(
-                                    imageVector = if (currentRoute == Routes.CALLS) Icons.Filled.Call else Icons.Outlined.Call,
-                                    contentDescription = stringResource(R.string.tab_calls)
-                                )
-                            },
-                            label = { Text(stringResource(R.string.tab_calls)) },
-                            modifier = Modifier.testTag("nav_calls")
-                        )
-                        NavigationBarItem(
-                            selected = currentRoute == Routes.SETTINGS,
-                            onClick = {
-                                navController.navigate(Routes.SETTINGS) {
-                                    popUpTo(Routes.CHATS)
-                                    launchSingleTop = true
-                                }
-                            },
-                            icon = {
-                                Icon(
-                                    imageVector = if (currentRoute == Routes.SETTINGS) Icons.Filled.Settings else Icons.Outlined.Settings,
-                                    contentDescription = stringResource(R.string.tab_settings)
-                                )
-                            },
-                            label = { Text(stringResource(R.string.tab_settings)) },
-                            modifier = Modifier.testTag("nav_settings")
-                        )
+                            }
+                        }
                     }
                 }
             },
             floatingActionButton = {
-                when (currentRoute) {
-                    Routes.CHATS -> {
-                        FloatingActionButton(
+                if (currentRoute == Routes.CHATS_HUB) {
+                    when (chatHubSubTab) {
+                        0 -> FloatingActionButton(
                             onClick = {
                                 newChatInitialMode = NewChatMode.MAIN
                                 showNewChatSheet = true
                             },
-                            shape = RoundedCornerShape(16.dp),
-                            containerColor = MaterialTheme.colorScheme.secondary,
-                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                            shape = RoundedCornerShape(18.dp),
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.testTag("new_chat_fab")
                         ) {
                             Icon(Icons.Filled.AddComment, contentDescription = stringResource(R.string.new_chat))
                         }
-                    }
-                    Routes.CONTACTS -> {
-                        FloatingActionButton(
+                        1 -> FloatingActionButton(
                             onClick = { showAddContactDialog = true },
-                            shape = RoundedCornerShape(16.dp),
-                            containerColor = MaterialTheme.colorScheme.secondary,
-                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                            shape = RoundedCornerShape(18.dp),
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.testTag("contacts_add_fab")
                         ) {
                             Icon(Icons.Filled.PersonAdd, contentDescription = stringResource(R.string.add_by_handle))
                         }
-                    }
-                    Routes.UPDATES -> {
-                        FloatingActionButton(
+                        2 -> FloatingActionButton(
                             onClick = { showStatusComposer = true },
-                            shape = RoundedCornerShape(16.dp),
-                            containerColor = MaterialTheme.colorScheme.secondary,
-                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                            shape = RoundedCornerShape(18.dp),
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.testTag("new_status_fab")
                         ) {
                             Icon(Icons.Filled.Edit, contentDescription = "حالة جديدة")
                         }
-                    }
-                    Routes.CALLS -> {
-                        FloatingActionButton(
+                        3 -> FloatingActionButton(
                             onClick = { showNewCallPicker = true },
-                            shape = RoundedCornerShape(16.dp),
-                            containerColor = MaterialTheme.colorScheme.secondary,
-                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                            shape = RoundedCornerShape(18.dp),
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.testTag("new_call_fab")
                         ) {
                             Icon(Icons.Filled.Call, contentDescription = "مكالمة جديدة")
@@ -458,73 +485,26 @@ private fun AuthenticatedWatsChatShell(
                     .padding(innerPadding)
             ) {
                 if (isTopLevelRoute && useNavigationRail) {
-                    NavigationRail {
-                        NavigationRailItem(
-                            selected = currentRoute == Routes.CHATS,
-                            onClick = {
-                                navController.navigate(Routes.CHATS) {
-                                    popUpTo(Routes.CHATS)
-                                    launchSingleTop = true
-                                }
-                            },
-                            icon = {
-                                Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = stringResource(R.string.tab_chats))
-                            },
-                            label = { Text(stringResource(R.string.tab_chats)) }
-                        )
-                        NavigationRailItem(
-                            selected = currentRoute == Routes.CONTACTS,
-                            onClick = {
-                                navController.navigate(Routes.CONTACTS) {
-                                    popUpTo(Routes.CHATS)
-                                    launchSingleTop = true
-                                }
-                            },
-                            icon = {
-                                Icon(
-                                    imageVector = if (currentRoute == Routes.CONTACTS) Icons.Filled.Contacts else Icons.Outlined.Contacts,
-                                    contentDescription = stringResource(R.string.tab_contacts)
-                                )
-                            },
-                            label = { Text(stringResource(R.string.tab_contacts)) }
-                        )
-                        NavigationRailItem(
-                            selected = currentRoute == Routes.UPDATES,
-                            onClick = {
-                                navController.navigate(Routes.UPDATES) {
-                                    popUpTo(Routes.CHATS)
-                                    launchSingleTop = true
-                                }
-                            },
-                            icon = {
-                                Icon(Icons.Filled.AutoAwesome, contentDescription = stringResource(R.string.tab_updates))
-                            },
-                            label = { Text(stringResource(R.string.tab_updates)) }
-                        )
-                        NavigationRailItem(
-                            selected = currentRoute == Routes.CALLS,
-                            onClick = {
-                                navController.navigate(Routes.CALLS) {
-                                    popUpTo(Routes.CHATS)
-                                    launchSingleTop = true
-                                }
-                            },
-                            icon = {
-                                Icon(Icons.Filled.Call, contentDescription = stringResource(R.string.tab_calls))
-                            },
-                            label = { Text(stringResource(R.string.tab_calls)) }
-                        )
+                    NavigationRail(containerColor = watsColors.glassSurface) {
+                        TopSections.forEach { dest ->
+                            val selected = currentRoute == dest.route
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateTopSection(dest.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = stringResource(dest.labelRes)
+                                    )
+                                },
+                                label = { Text(stringResource(dest.labelRes)) },
+                                modifier = Modifier.testTag("${dest.testTag}_rail")
+                            )
+                        }
                         NavigationRailItem(
                             selected = currentRoute == Routes.SETTINGS,
-                            onClick = {
-                                navController.navigate(Routes.SETTINGS) {
-                                    popUpTo(Routes.CHATS)
-                                    launchSingleTop = true
-                                }
-                            },
-                            icon = {
-                                Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.tab_settings))
-                            },
+                            onClick = { navigateTopSection(Routes.SETTINGS) },
+                            icon = { Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.tab_settings)) },
                             label = { Text(stringResource(R.string.tab_settings)) }
                         )
                     }
@@ -532,133 +512,428 @@ private fun AuthenticatedWatsChatShell(
 
                 NavHost(
                     navController = navController,
-                    startDestination = Routes.CHATS,
+                    startDestination = Routes.CHATS_HUB,
                     modifier = Modifier.weight(1f)
                 ) {
-                    composable(Routes.CHATS) {
-                        ChatsListScreen(
-                            currentUserId = currentUserId,
-                            userProfileState = userProfileState,
-                            chatsState = chatsState,
-                            onOpenChat = { chatId ->
-                                navController.navigate(Routes.chatDetail(chatId))
-                            },
-                            onOpenSelfChat = {
-                                val p = profile ?: return@ChatsListScreen
-                                mainViewModel.openSelfChat(p) { chatId ->
-                                    navController.navigate(Routes.chatDetail(chatId))
+                    // SECTION 1: UNIFIED CHAT HUB (Chats + Contacts + Updates/Channels + Calls)
+                    composable(Routes.CHATS_HUB) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .windowInsetsPadding(WindowInsets.statusBars)
+                        ) {
+                            Surface(
+                                color = watsColors.topBarContainer,
+                                tonalElevation = 0.dp
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    ChatSubMenuPill(
+                                        label = "المحادثات",
+                                        icon = Icons.AutoMirrored.Filled.Chat,
+                                        selected = chatHubSubTab == 0,
+                                        badgeCount = totalUnreadChats,
+                                        onClick = { chatHubSubTab = 0 },
+                                        testTag = "chat_subtab_chats"
+                                    )
+                                    ChatSubMenuPill(
+                                        label = "جهات الاتصال",
+                                        icon = Icons.Filled.Contacts,
+                                        selected = chatHubSubTab == 1,
+                                        onClick = { chatHubSubTab = 1 },
+                                        testTag = "chat_subtab_contacts"
+                                    )
+                                    ChatSubMenuPill(
+                                        label = "الحالات والقنوات",
+                                        icon = Icons.Filled.AutoAwesome,
+                                        selected = chatHubSubTab == 2,
+                                        onClick = { chatHubSubTab = 2 },
+                                        testTag = "chat_subtab_updates"
+                                    )
+                                    ChatSubMenuPill(
+                                        label = "المكالمات",
+                                        icon = Icons.Filled.Call,
+                                        selected = chatHubSubTab == 3,
+                                        onClick = { chatHubSubTab = 3 },
+                                        testTag = "chat_subtab_calls"
+                                    )
                                 }
+                            }
+                            HorizontalDivider(color = watsColors.divider, thickness = 0.6.dp)
+
+                            Box(modifier = Modifier.weight(1f)) {
+                                when (chatHubSubTab) {
+                                    0 -> ChatsListScreen(
+                                        currentUserId = currentUserId,
+                                        userProfileState = userProfileState,
+                                        chatsState = chatsState,
+                                        smartDndMode = smartDndMode,
+                                        onOpenSmartDnd = { showSmartDndDialog = true },
+                                        onOpenChat = { chatId ->
+                                            navController.navigate(Routes.chatDetail(chatId))
+                                        },
+                                        onOpenSelfChat = {
+                                            val p = profile ?: return@ChatsListScreen
+                                            mainViewModel.openSelfChat(p) { chatId ->
+                                                navController.navigate(Routes.chatDetail(chatId))
+                                            }
+                                        },
+                                        onOpenNewChatSheet = {
+                                            newChatInitialMode = NewChatMode.MAIN
+                                            showNewChatSheet = true
+                                        },
+                                        onOpenNewGroupSheet = {
+                                            newChatInitialMode = NewChatMode.GROUP
+                                            showNewChatSheet = true
+                                        },
+                                        onOpenNewChannelSheet = {
+                                            newChatInitialMode = NewChatMode.CHANNEL
+                                            showNewChatSheet = true
+                                        },
+                                        onOpenNewSecretChatSheet = {
+                                            newChatInitialMode = NewChatMode.SECRET
+                                            showNewChatSheet = true
+                                        },
+                                        onOpenSettings = {
+                                            navController.navigate(Routes.SETTINGS)
+                                        },
+                                        onTogglePin = mainViewModel::toggleChatPin,
+                                        onToggleMute = mainViewModel::toggleChatMute,
+                                        onToggleArchive = mainViewModel::toggleChatArchive
+                                    )
+
+                                    1 -> ContactsScreen(
+                                        currentUserId = currentUserId,
+                                        userProfile = profile,
+                                        contactsState = contactsState,
+                                        statusesState = statusesState,
+                                        isBusy = isActionBusy,
+                                        showAddDialogExternal = showAddContactDialog,
+                                        onDismissAddDialogExternal = { showAddContactDialog = false },
+                                        onOpenAddDialog = { showAddContactDialog = true },
+                                        onAddContactByHandle = { handle, onAdded ->
+                                            mainViewModel.addContactByHandle(handle) {
+                                                onAdded()
+                                            }
+                                        },
+                                        onStartChat = { p, contact ->
+                                            mainViewModel.openDirectChat(p, contact) { chatId ->
+                                                navController.navigate(Routes.chatDetail(chatId))
+                                            }
+                                        },
+                                        onOpenSelfChat = { p ->
+                                            mainViewModel.openSelfChat(p) { chatId ->
+                                                navController.navigate(Routes.chatDetail(chatId))
+                                            }
+                                        },
+                                        onStartCall = { receiverUid, receiverName, callType ->
+                                            val p = profile ?: return@ContactsScreen
+                                            mainViewModel.startCall(p, receiverUid, receiverName, callType)
+                                        },
+                                        onToggleBlock = mainViewModel::toggleBlockContact,
+                                        onDeleteContact = mainViewModel::deleteContact,
+                                        onRetryInit = mainViewModel::retryInitialization
+                                    )
+
+                                    2 -> UpdatesScreen(
+                                        currentUserId = currentUserId,
+                                        userProfile = profile,
+                                        contacts = contactsList,
+                                        statusesState = statusesState,
+                                        channels = channelsList,
+                                        isBusy = isActionBusy,
+                                        showComposerExternal = showStatusComposer,
+                                        onDismissComposerExternal = { showStatusComposer = false },
+                                        onOpenComposer = { showStatusComposer = true },
+                                        onPostStatus = mainViewModel::postStatus,
+                                        onPostRichStatus = mainViewModel::postRichStatus,
+                                        onReplyToStatus = { myProf, st, txt ->
+                                            mainViewModel.replyToStatus(myProf, st, txt) { chatId ->
+                                                navController.navigate(Routes.chatDetail(chatId))
+                                            }
+                                        },
+                                        onOpenChannel = { channelId ->
+                                            navController.navigate(Routes.chatDetail(channelId))
+                                        },
+                                        onOpenCreateChannel = {
+                                            newChatInitialMode = NewChatMode.CHANNEL
+                                            showNewChatSheet = true
+                                        },
+                                        onMarkSeen = mainViewModel::markStatusSeen,
+                                        onDeleteStatus = mainViewModel::deleteStatus
+                                    )
+
+                                    else -> CallsScreen(
+                                        currentUserId = currentUserId,
+                                        callsState = callsState,
+                                        contacts = contactsList,
+                                        showNewCallPickerExternal = showNewCallPicker,
+                                        onDismissNewCallPickerExternal = { showNewCallPicker = false },
+                                        onCopiedCallLink = {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("تم نسخ رابط المكالمة للمشاركة")
+                                            }
+                                        },
+                                        onRedial = { receiverUid, receiverName, callType ->
+                                            val p = profile ?: return@CallsScreen
+                                            mainViewModel.startCall(p, receiverUid, receiverName, callType)
+                                        },
+                                        onDeleteCall = mainViewModel::deleteCall
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // SECTION 2: COMMUNITY FEED, GROUPS, STORIES, FRIENDS & FOLLOWERS
+                    composable(Routes.COMMUNITY) {
+                        SocialCommunityScreen(
+                            currentUserId = currentUserId,
+                            userProfile = profile,
+                            postsState = socialPostsState,
+                            storiesState = socialStoriesState,
+                            groupsState = socialGroupsState,
+                            followsState = socialFollowsState,
+                            contacts = contactsList,
+                            availableChats = chatsList,
+                            observeComments = mainViewModel::observePostComments,
+                            onCreatePost = { caption, images, videoUri, group, category ->
+                                val p = profile ?: return@SocialCommunityScreen
+                                mainViewModel.createSocialPost(
+                                    author = p,
+                                    sectionType = "community",
+                                    caption = caption,
+                                    mediaImagesBase64 = images,
+                                    videoUri = videoUri,
+                                    groupId = group?.id,
+                                    groupName = group?.name,
+                                    categoryTag = category
+                                )
                             },
-                            onOpenNewChatSheet = {
-                                newChatInitialMode = NewChatMode.MAIN
-                                showNewChatSheet = true
+                            onToggleReaction = mainViewModel::togglePostReaction,
+                            onToggleSave = mainViewModel::toggleSavePost,
+                            onAddComment = { post, txt ->
+                                val p = profile ?: return@SocialCommunityScreen
+                                mainViewModel.addSocialComment(post, p, txt)
                             },
-                            onOpenNewGroupSheet = {
-                                newChatInitialMode = NewChatMode.GROUP
-                                showNewChatSheet = true
+                            onShareToSection = { post, targetSection ->
+                                val p = profile ?: return@SocialCommunityScreen
+                                mainViewModel.crossPostToSection(post, targetSection, p)
                             },
-                            onOpenNewChannelSheet = {
-                                newChatInitialMode = NewChatMode.CHANNEL
-                                showNewChatSheet = true
+                            onShareToChat = { post, chat ->
+                                val p = profile ?: return@SocialCommunityScreen
+                                mainViewModel.sharePostToChat(post, chat, p.displayName.ifBlank { "أنا" })
                             },
-                            onOpenNewSecretChatSheet = {
-                                newChatInitialMode = NewChatMode.SECRET
-                                showNewChatSheet = true
+                            onDeletePost = mainViewModel::deleteSocialPost,
+                            onCreateStory = { mediaType, text, bgHex, img, vid ->
+                                val p = profile ?: return@SocialCommunityScreen
+                                mainViewModel.createSocialStory(p, mediaType, text, bgHex, img, vid)
                             },
+                            onMarkStorySeen = mainViewModel::markSocialStorySeen,
+                            onDeleteStory = mainViewModel::deleteSocialStory,
+                            onCreateGroup = { name, desc, cat ->
+                                val p = profile ?: return@SocialCommunityScreen
+                                mainViewModel.createSocialGroup(p, name, desc, cat)
+                            },
+                            onToggleJoinGroup = mainViewModel::toggleJoinSocialGroup,
+                            onToggleFollow = { targetUid, targetName, targetHandle ->
+                                val p = profile ?: return@SocialCommunityScreen
+                                mainViewModel.toggleFollowUser(p, targetUid, targetName, targetHandle)
+                            }
+                        )
+                    }
+
+                    // SECTION 3: MEDIA GALLERY (PHOTOS, CAROUSEL ALBUMS, VIDEO POSTS, STORIES)
+                    composable(Routes.MEDIA) {
+                        MediaGalleryScreen(
+                            currentUserId = currentUserId,
+                            userProfile = profile,
+                            postsState = socialPostsState,
+                            storiesState = socialStoriesState,
+                            availableChats = chatsList,
+                            observeComments = mainViewModel::observePostComments,
+                            onCreateMediaPost = { caption, images, videoUri, category ->
+                                val p = profile ?: return@MediaGalleryScreen
+                                mainViewModel.createSocialPost(
+                                    author = p,
+                                    sectionType = "media",
+                                    caption = caption,
+                                    mediaImagesBase64 = images,
+                                    videoUri = videoUri,
+                                    categoryTag = category
+                                )
+                            },
+                            onToggleReaction = mainViewModel::togglePostReaction,
+                            onToggleSave = mainViewModel::toggleSavePost,
+                            onAddComment = { post, txt ->
+                                val p = profile ?: return@MediaGalleryScreen
+                                mainViewModel.addSocialComment(post, p, txt)
+                            },
+                            onShareToSection = { post, targetSection ->
+                                val p = profile ?: return@MediaGalleryScreen
+                                mainViewModel.crossPostToSection(post, targetSection, p)
+                            },
+                            onShareToChat = { post, chat ->
+                                val p = profile ?: return@MediaGalleryScreen
+                                mainViewModel.sharePostToChat(post, chat, p.displayName.ifBlank { "أنا" })
+                            },
+                            onDeletePost = mainViewModel::deleteSocialPost,
+                            onCreateStory = { mediaType, text, bgHex, img, vid ->
+                                val p = profile ?: return@MediaGalleryScreen
+                                mainViewModel.createSocialStory(p, mediaType, text, bgHex, img, vid)
+                            },
+                            onMarkStorySeen = mainViewModel::markSocialStorySeen,
+                            onDeleteStory = mainViewModel::deleteSocialStory
+                        )
+                    }
+
+                    // SECTION 4: VERTICAL SHORT VIDEOS / REELS
+                    composable(Routes.REELS) {
+                        ReelsScreen(
+                            currentUserId = currentUserId,
+                            userProfile = profile,
+                            postsState = socialPostsState,
+                            availableChats = chatsList,
+                            observeComments = mainViewModel::observePostComments,
+                            onCreateReel = { caption, videoUri, audioTitle, category ->
+                                val p = profile ?: return@ReelsScreen
+                                mainViewModel.createSocialPost(
+                                    author = p,
+                                    sectionType = "reel",
+                                    caption = caption,
+                                    videoUri = videoUri,
+                                    reelAudioTitle = audioTitle,
+                                    categoryTag = category
+                                )
+                            },
+                            onToggleReaction = mainViewModel::togglePostReaction,
+                            onToggleSave = mainViewModel::toggleSavePost,
+                            onAddComment = { post, txt ->
+                                val p = profile ?: return@ReelsScreen
+                                mainViewModel.addSocialComment(post, p, txt)
+                            },
+                            onShareToSection = { post, targetSection ->
+                                val p = profile ?: return@ReelsScreen
+                                mainViewModel.crossPostToSection(post, targetSection, p)
+                            },
+                            onShareAsStory = { post ->
+                                val p = profile ?: return@ReelsScreen
+                                mainViewModel.createSocialStory(
+                                    author = p,
+                                    mediaType = if (!post.videoUri.isNullOrBlank()) "video" else "text",
+                                    text = post.caption.ifBlank { "ريل من ${post.authorName}" },
+                                    videoUri = post.videoUri
+                                )
+                            },
+                            onShareToChat = { post, chat ->
+                                val p = profile ?: return@ReelsScreen
+                                mainViewModel.sharePostToChat(post, chat, p.displayName.ifBlank { "أنا" })
+                            },
+                            onDeleteReel = mainViewModel::deleteSocialPost
+                        )
+                    }
+
+                    // SECTION 5: UNIFIED EXPLORE & SEARCH
+                    composable(Routes.EXPLORE) {
+                        ExploreScreen(
+                            currentUserId = currentUserId,
+                            userProfile = profile,
+                            postsState = socialPostsState,
+                            groupsState = socialGroupsState,
+                            followsState = socialFollowsState,
+                            availableChats = chatsList,
+                            observeComments = mainViewModel::observePostComments,
+                            onToggleReaction = mainViewModel::togglePostReaction,
+                            onToggleSave = mainViewModel::toggleSavePost,
+                            onAddComment = { post, txt ->
+                                val p = profile ?: return@ExploreScreen
+                                mainViewModel.addSocialComment(post, p, txt)
+                            },
+                            onShareToSection = { post, targetSection ->
+                                val p = profile ?: return@ExploreScreen
+                                mainViewModel.crossPostToSection(post, targetSection, p)
+                            },
+                            onShareAsStory = { post ->
+                                val p = profile ?: return@ExploreScreen
+                                mainViewModel.createSocialStory(
+                                    author = p,
+                                    mediaType = if (!post.videoUri.isNullOrBlank()) "video" else if (post.mediaImagesBase64.isNotEmpty()) "image" else "text",
+                                    text = post.caption.ifBlank { "مشاركة من ${post.authorName}" },
+                                    imageBase64 = post.mediaImagesBase64.firstOrNull(),
+                                    videoUri = post.videoUri
+                                )
+                            },
+                            onShareToChat = { post, chat ->
+                                val p = profile ?: return@ExploreScreen
+                                mainViewModel.sharePostToChat(post, chat, p.displayName.ifBlank { "أنا" })
+                            },
+                            onDeletePost = mainViewModel::deleteSocialPost,
+                            onToggleJoinGroup = mainViewModel::toggleJoinSocialGroup,
+                            onToggleFollow = { targetUid, targetName, targetHandle ->
+                                val p = profile ?: return@ExploreScreen
+                                mainViewModel.toggleFollowUser(p, targetUid, targetName, targetHandle)
+                            },
+                            onOpenReels = { navigateTopSection(Routes.REELS) }
+                        )
+                    }
+
+                    // SECTION 6: UNIFIED SOCIAL PROFILE
+                    composable(Routes.SOCIAL_PROFILE) {
+                        SocialProfileScreen(
+                            currentUserId = currentUserId,
+                            userProfile = profile,
+                            postsState = socialPostsState,
+                            groupsState = socialGroupsState,
+                            followsState = socialFollowsState,
+                            availableChats = chatsList,
+                            observeComments = mainViewModel::observePostComments,
+                            onCreatePost = { sec, caption, images, videoUri, audioTitle, group, category ->
+                                val p = profile ?: return@SocialProfileScreen
+                                mainViewModel.createSocialPost(
+                                    author = p,
+                                    sectionType = sec,
+                                    caption = caption,
+                                    mediaImagesBase64 = images,
+                                    videoUri = videoUri,
+                                    reelAudioTitle = audioTitle,
+                                    groupId = group?.id,
+                                    groupName = group?.name,
+                                    categoryTag = category
+                                )
+                            },
+                            onToggleReaction = mainViewModel::togglePostReaction,
+                            onToggleSave = mainViewModel::toggleSavePost,
+                            onAddComment = { post, txt ->
+                                val p = profile ?: return@SocialProfileScreen
+                                mainViewModel.addSocialComment(post, p, txt)
+                            },
+                            onShareToSection = { post, targetSection ->
+                                val p = profile ?: return@SocialProfileScreen
+                                mainViewModel.crossPostToSection(post, targetSection, p)
+                            },
+                            onShareAsStory = { post ->
+                                val p = profile ?: return@SocialProfileScreen
+                                mainViewModel.createSocialStory(
+                                    author = p,
+                                    mediaType = if (!post.videoUri.isNullOrBlank()) "video" else if (post.mediaImagesBase64.isNotEmpty()) "image" else "text",
+                                    text = post.caption.ifBlank { "مشاركة من ${post.authorName}" },
+                                    imageBase64 = post.mediaImagesBase64.firstOrNull(),
+                                    videoUri = post.videoUri
+                                )
+                            },
+                            onShareToChat = { post, chat ->
+                                val p = profile ?: return@SocialProfileScreen
+                                mainViewModel.sharePostToChat(post, chat, p.displayName.ifBlank { "أنا" })
+                            },
+                            onDeletePost = mainViewModel::deleteSocialPost,
                             onOpenSettings = {
-                                navController.navigate(Routes.SETTINGS) {
-                                    popUpTo(Routes.CHATS)
-                                    launchSingleTop = true
-                                }
-                            },
-                            onTogglePin = mainViewModel::toggleChatPin,
-                            onToggleMute = mainViewModel::toggleChatMute,
-                            onToggleArchive = mainViewModel::toggleChatArchive
-                        )
-                    }
-
-                    composable(Routes.CONTACTS) {
-                        ContactsScreen(
-                            currentUserId = currentUserId,
-                            userProfile = profile,
-                            contactsState = contactsState,
-                            statusesState = statusesState,
-                            isBusy = isActionBusy,
-                            showAddDialogExternal = showAddContactDialog,
-                            onDismissAddDialogExternal = { showAddContactDialog = false },
-                            onOpenAddDialog = { showAddContactDialog = true },
-                            onAddContactByHandle = { handle, onAdded ->
-                                mainViewModel.addContactByHandle(handle) {
-                                    onAdded()
-                                }
-                            },
-                            onStartChat = { p, contact ->
-                                mainViewModel.openDirectChat(p, contact) { chatId ->
-                                    navController.navigate(Routes.chatDetail(chatId))
-                                }
-                            },
-                            onOpenSelfChat = { p ->
-                                mainViewModel.openSelfChat(p) { chatId ->
-                                    navController.navigate(Routes.chatDetail(chatId))
-                                }
-                            },
-                            onStartCall = { receiverUid, receiverName, callType ->
-                                val p = profile ?: return@ContactsScreen
-                                mainViewModel.startCall(p, receiverUid, receiverName, callType)
-                            },
-                            onToggleBlock = mainViewModel::toggleBlockContact,
-                            onDeleteContact = mainViewModel::deleteContact,
-                            onRetryInit = mainViewModel::retryInitialization
-                        )
-                    }
-
-                    composable(Routes.UPDATES) {
-                        UpdatesScreen(
-                            currentUserId = currentUserId,
-                            userProfile = profile,
-                            contacts = contactsList,
-                            statusesState = statusesState,
-                            channels = channelsList,
-                            isBusy = isActionBusy,
-                            showComposerExternal = showStatusComposer,
-                            onDismissComposerExternal = { showStatusComposer = false },
-                            onOpenComposer = { showStatusComposer = true },
-                            onPostStatus = mainViewModel::postStatus,
-                            onPostRichStatus = mainViewModel::postRichStatus,
-                            onReplyToStatus = { myProf, st, txt ->
-                                mainViewModel.replyToStatus(myProf, st, txt) { chatId ->
-                                    navController.navigate(Routes.chatDetail(chatId))
-                                }
-                            },
-                            onOpenChannel = { channelId ->
-                                navController.navigate(Routes.chatDetail(channelId))
-                            },
-                            onOpenCreateChannel = {
-                                newChatInitialMode = NewChatMode.CHANNEL
-                                showNewChatSheet = true
-                            },
-                            onMarkSeen = mainViewModel::markStatusSeen,
-                            onDeleteStatus = mainViewModel::deleteStatus
-                        )
-                    }
-
-                    composable(Routes.CALLS) {
-                        CallsScreen(
-                            currentUserId = currentUserId,
-                            callsState = callsState,
-                            contacts = contactsList,
-                            showNewCallPickerExternal = showNewCallPicker,
-                            onDismissNewCallPickerExternal = { showNewCallPicker = false },
-                            onCopiedCallLink = {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar("تم نسخ رابط المكالمة للمشاركة")
-                                }
-                            },
-                            onRedial = { receiverUid, receiverName, callType ->
-                                val p = profile ?: return@CallsScreen
-                                mainViewModel.startCall(p, receiverUid, receiverName, callType)
-                            },
-                            onDeleteCall = mainViewModel::deleteCall
+                                navController.navigate(Routes.SETTINGS)
+                            }
                         )
                     }
 
@@ -738,7 +1013,8 @@ private fun AuthenticatedWatsChatShell(
                                         mainViewModel.prepareSignOutCleanup()
                                     }
                                 )
-                            }
+                            },
+                            onBack = { navController.popBackStack() }
                         )
                     }
 
@@ -772,6 +1048,10 @@ private fun AuthenticatedWatsChatShell(
                             customStickers = customStickers,
                             webSocketUrl = webSocketUrl,
                             webSocketEnabled = webSocketEnabled,
+                            smartDndMode = smartDndMode,
+                            vaultPasscode = vaultPasscode,
+                            onSetVaultPasscode = mainViewModel::setVaultPasscode,
+                            onOpenSmartDnd = { showSmartDndDialog = true },
                             onSaveWebSocketConfig = mainViewModel::setWebSocketConfig,
                             onAddCustomSticker = mainViewModel::addCustomSticker,
                             onDeleteCustomSticker = mainViewModel::deleteCustomSticker,
@@ -855,6 +1135,74 @@ private fun AuthenticatedWatsChatShell(
                 mainViewModel.endActiveCall(duration)
             }
         )
+    }
+
+    if (showSmartDndDialog) {
+        SmartDndDialog(
+            currentMode = smartDndMode,
+            currentAutoReply = smartDndAutoReply,
+            onDismiss = { showSmartDndDialog = false },
+            onSave = { mode, autoReply ->
+                mainViewModel.setSmartDndConfig(mode, autoReply)
+                showSmartDndDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun ChatSubMenuPill(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    badgeCount: Int = 0,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val watsColors = LocalWatsChatColors.current
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+        border = if (selected) null else BorderStroke(1.dp, watsColors.divider),
+        modifier = Modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 14.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+            )
+            if (badgeCount > 0) {
+                Spacer(modifier = Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary)
+                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        text = badgeCount.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimary
+                    )
+                }
+            }
+        }
     }
 }
 

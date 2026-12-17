@@ -509,3 +509,270 @@ test("Channels, Secret Chats, Polls, Stickers, Editing, Pinning & Video Statuses
   await assertFails(eveDb.collection("statuses").doc("st_vid_1").get());
 });
 
+test("Smart Conversations: mood_delayed, multi_ending, sequence, key_locked, vaultHiddenBy & sub-threads", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const eveDb = testEnv.authenticatedContext(EVE_UID).firestore();
+  const past = new Date(Date.now() - 4000);
+  const chatId = `dm_${ALICE_UID}_${BOB_UID}`;
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).set({
+      chatType: "direct",
+      title: "",
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      memberPhotos: {},
+      createdBy: ALICE_UID,
+      lastMessageText: "بدأت المحادثة",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageType: "system",
+      lastMessageAt: past,
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      pinnedBy: [],
+      mutedBy: [],
+      archivedBy: [],
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Mood-delayed message + unlock by Bob
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("smart_mood_1").set({
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      messageType: "mood_delayed",
+      text: "رسالة سعادة مخبأة لك!",
+      moodCondition: "عندما تحتاج ابتسامة",
+      unlockedBy: [ALICE_UID],
+      vaultHiddenBy: [],
+      reactions: {},
+      readBy: [ALICE_UID],
+      starredBy: [],
+      deleted: false,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc(chatId).collection("messages").doc("smart_mood_1").update({
+      unlockedBy: [ALICE_UID, BOB_UID],
+      vaultHiddenBy: [BOB_UID],
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Multi-ending message + choice by Bob
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("smart_end_1").set({
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      messageType: "multi_ending",
+      text: "أين نسافر هذا الصيف؟",
+      endingOptions: ["الجبل", "البحر"],
+      endingOutcomes: ["تخييم رائع", "غروب جميل"],
+      reactions: {},
+      readBy: [ALICE_UID],
+      starredBy: [],
+      deleted: false,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc(chatId).collection("messages").doc("smart_end_1").update({
+      chosenEndingIndex: 1,
+      chosenEndingBy: BOB_UID,
+      updatedAt: new Date(Date.now() - 900),
+    })
+  );
+
+  // Sequence message + advance by Bob + Key-locked + sub-thread
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("smart_seq_1").set({
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      messageType: "sequence",
+      text: "خطوات المشروع",
+      sequenceSteps: ["الخطوة الأولى", "الخطوة الثانية", "الخطوة الثالثة"],
+      sequenceUnlockedCount: 1,
+      reactions: {},
+      readBy: [ALICE_UID],
+      starredBy: [],
+      deleted: false,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc(chatId).collection("messages").doc("smart_seq_1").update({
+      sequenceUnlockedCount: 2,
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("smart_key_1").set({
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      messageType: "key_locked",
+      text: "الرمز السري 4242",
+      lockHint: "رقم الحظ",
+      lockKeySalt: "abcd1234",
+      lockKeyHash: "0123456789abcdef",
+      isUrgentKey: true,
+      parentThreadId: "smart_seq_1",
+      unlockedBy: [ALICE_UID],
+      reactions: {},
+      readBy: [ALICE_UID],
+      starredBy: [],
+      deleted: false,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Outsider Eve still denied
+  await assertFails(
+    eveDb.collection("chats").doc(chatId).collection("messages").doc("smart_key_1").get()
+  );
+});
+
+test("Unified Social Platform: posts, comments, stories, groups, and follows rules", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const past = new Date(Date.now() - 4000);
+
+  // Unauthenticated denied
+  await assertFails(unauthDb.collection("social_posts").get());
+  await assertFails(unauthDb.collection("social_groups").get());
+
+  // Alice creates a community post
+  await assertSucceeds(
+    aliceDb.collection("social_posts").doc("post_1").set({
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorHandle: "alice_1",
+      sectionType: "community",
+      caption: "مرحباً بمجتمع واتس غرام",
+      mediaImagesBase64: [],
+      categoryTag: "عام",
+      likedBy: [],
+      reactionCounts: {},
+      savedBy: [],
+      commentCount: 0,
+      shareCount: 0,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Bob can read, react, save, and comment on Alice's post
+  await assertSucceeds(bobDb.collection("social_posts").get());
+  await assertSucceeds(
+    bobDb.collection("social_posts").doc("post_1").update({
+      likedBy: [BOB_UID],
+      reactionCounts: { "❤️": 1 },
+      savedBy: [BOB_UID],
+      commentCount: 1,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("social_posts").doc("post_1").collection("comments").doc("cmt_1").set({
+      postId: "post_1",
+      authorId: BOB_UID,
+      authorName: "Bob",
+      authorHandle: "bob_1",
+      text: "منشور رائع!",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Bob cannot edit Alice's caption or delete Alice's post
+  await assertFails(
+    bobDb.collection("social_posts").doc("post_1").update({
+      caption: "Tampered caption",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(bobDb.collection("social_posts").doc("post_1").delete());
+
+  // Social Stories
+  await assertSucceeds(
+    aliceDb.collection("social_stories").doc("story_1").set({
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      mediaType: "text",
+      text: "قصة اليوم",
+      backgroundHex: "#0B2559",
+      seenBy: [ALICE_UID],
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("social_stories").doc("story_1").update({
+      seenBy: [ALICE_UID, BOB_UID],
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+
+  // Social Groups
+  await assertSucceeds(
+    aliceDb.collection("social_groups").doc("grp_1").set({
+      name: "مطورو أندرويد",
+      description: "نادي كوتلن وCompose",
+      category: "تقنية",
+      coverHex: "#1D4ED8",
+      creatorId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      memberCount: 1,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("social_groups").doc("grp_1").update({
+      memberUids: [ALICE_UID, BOB_UID],
+      memberCount: 2,
+      updatedAt: new Date(Date.now() - 700),
+    })
+  );
+
+  // Social Follows (deterministic edge ID)
+  await assertSucceeds(
+    bobDb.collection("social_follows").doc(`${BOB_UID}_${ALICE_UID}`).set({
+      followerUid: BOB_UID,
+      targetUid: ALICE_UID,
+      followerName: "Bob",
+      targetName: "Alice",
+      targetHandle: "alice_1",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  // Self-follow rejected
+  await assertFails(
+    bobDb.collection("social_follows").doc(`${BOB_UID}_${BOB_UID}`).set({
+      followerUid: BOB_UID,
+      targetUid: BOB_UID,
+      followerName: "Bob",
+      targetName: "Bob",
+      targetHandle: "bob_1",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+});

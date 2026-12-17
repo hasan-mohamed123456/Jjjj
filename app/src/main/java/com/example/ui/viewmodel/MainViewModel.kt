@@ -10,6 +10,12 @@ import com.example.data.model.ChatThread
 import com.example.data.model.ChatWallpaperPreset
 import com.example.data.model.Contact
 import com.example.data.model.CustomSticker
+import com.example.data.model.SmartDndMode
+import com.example.data.model.SocialComment
+import com.example.data.model.SocialFollow
+import com.example.data.model.SocialGroup
+import com.example.data.model.SocialPost
+import com.example.data.model.SocialStory
 import com.example.data.model.StatusUpdate
 import com.example.data.model.ThemeMode
 import com.example.data.model.UiState
@@ -86,6 +92,19 @@ class MainViewModel(
     val webSocketEnabled: StateFlow<Boolean> = themePreferences.webSocketEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
 
+    val smartDndMode: StateFlow<SmartDndMode> = themePreferences.smartDndMode
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), SmartDndMode.OFF)
+
+    val smartDndAutoReply: StateFlow<String> = themePreferences.smartDndAutoReply
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            "في وضع التركيز الذكي حالياً؛ سأرد عليك فور تفرغي ✨"
+        )
+
+    val vaultPasscode: StateFlow<String?> = themePreferences.vaultPasscode
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
+
     val userProfile: StateFlow<UiState<UserProfile?>> = repository.observeUserProfile(currentUserId)
         .toUiState("تعذر تحميل الملف الشخصي")
 
@@ -100,6 +119,18 @@ class MainViewModel(
 
     val calls: StateFlow<UiState<List<CallRecord>>> = repository.observeCalls(currentUserId)
         .toUiState("تعذر تحميل سجل المكالمات")
+
+    val socialPosts: StateFlow<UiState<List<SocialPost>>> = repository.observeSocialPosts()
+        .toUiState("تعذر تحميل المنشورات")
+
+    val socialStories: StateFlow<UiState<List<SocialStory>>> = repository.observeSocialStories()
+        .toUiState("تعذر تحميل القصص")
+
+    val socialGroups: StateFlow<UiState<List<SocialGroup>>> = repository.observeSocialGroups()
+        .toUiState("تعذر تحميل المجموعات")
+
+    val socialFollows: StateFlow<UiState<List<SocialFollow>>> = repository.observeSocialFollows()
+        .toUiState("تعذر تحميل المتابعين")
 
     init {
         viewModelScope.launch {
@@ -178,6 +209,20 @@ class MainViewModel(
 
     fun setWebSocketConfig(url: String, enabled: Boolean) {
         viewModelScope.launch { themePreferences.setWebSocketConfig(url, enabled) }
+    }
+
+    fun setSmartDndConfig(mode: SmartDndMode, autoReply: String) {
+        viewModelScope.launch {
+            themePreferences.setSmartDndConfig(mode, autoReply)
+            _events.tryEmit("تم تحديث وضع عدم المقاطعة: ${mode.labelAr}")
+        }
+    }
+
+    fun setVaultPasscode(pin: String?) {
+        viewModelScope.launch {
+            themePreferences.setVaultPasscode(pin)
+            _events.tryEmit(if (pin.isNullOrBlank()) "تم إلغاء قفل صندوق المخفية" else "تم تعيين رمز صندوق الرسائل المخفية")
+        }
     }
 
     suspend fun prepareSignOutCleanup() {
@@ -471,6 +516,180 @@ class MainViewModel(
         viewModelScope.launch {
             repository.deleteCall(callId)
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر حذف سجل المكالمة") }
+        }
+    }
+
+    // --- UNIFIED SOCIAL PLATFORM ACTIONS ---
+
+    fun observePostComments(postId: String): Flow<List<SocialComment>> =
+        repository.observePostComments(postId)
+            .catch { emit(emptyList()) }
+
+    fun createSocialPost(
+        author: UserProfile,
+        sectionType: String,
+        caption: String,
+        mediaImagesBase64: List<String> = emptyList(),
+        videoUri: String? = null,
+        reelAudioTitle: String? = null,
+        groupId: String? = null,
+        groupName: String? = null,
+        categoryTag: String = "عام",
+        onPosted: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isActionBusy.value = true
+            repository.createSocialPost(
+                author = author,
+                sectionType = sectionType,
+                caption = caption,
+                mediaImagesBase64 = mediaImagesBase64,
+                videoUri = videoUri,
+                reelAudioTitle = reelAudioTitle,
+                groupId = groupId,
+                groupName = groupName,
+                categoryTag = categoryTag
+            ).onSuccess {
+                _events.tryEmit("تم النشر بنجاح ✨")
+                onPosted()
+            }.onFailure {
+                _events.tryEmit(it.localizedMessage ?: "تعذر إتمام النشر")
+            }
+            _isActionBusy.value = false
+        }
+    }
+
+    fun togglePostReaction(post: SocialPost, reactionKey: String = "❤️") {
+        viewModelScope.launch {
+            repository.togglePostReaction(post, reactionKey)
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر تحديث التفاعل") }
+        }
+    }
+
+    fun toggleSavePost(post: SocialPost) {
+        viewModelScope.launch {
+            val saving = currentUserId !in post.savedBy
+            repository.toggleSavePost(post)
+                .onSuccess {
+                    _events.tryEmit(if (saving) "تم الحفظ في ملفك الشخصي" else "تمت الإزالة من المحفوظات")
+                }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر حفظ المنشور") }
+        }
+    }
+
+    fun addSocialComment(post: SocialPost, author: UserProfile, text: String, onAdded: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.addSocialComment(post, author, text)
+                .onSuccess { onAdded() }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر إرسال التعليق") }
+        }
+    }
+
+    fun sharePostToChat(post: SocialPost, chat: ChatThread, senderName: String, onShared: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            repository.sharePostToChat(post, chat, senderName)
+                .onSuccess {
+                    _events.tryEmit("تمت المشاركة في الدردشة")
+                    onShared(chat.id)
+                }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر المشاركة في الدردشة") }
+        }
+    }
+
+    fun crossPostToSection(post: SocialPost, targetSection: String, author: UserProfile, onShared: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.crossPostToSection(post, targetSection, author)
+                .onSuccess {
+                    val label = when (targetSection) {
+                        "media" -> "قسم الصور"
+                        "reel" -> "قسم الريلز"
+                        else -> "قسم المجتمع"
+                    }
+                    _events.tryEmit("تمت مشاركة المنشور إلى $label")
+                    onShared()
+                }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر مشاركة المنشور") }
+        }
+    }
+
+    fun deleteSocialPost(postId: String) {
+        viewModelScope.launch {
+            repository.deleteSocialPost(postId)
+                .onSuccess { _events.tryEmit("تم حذف المنشور") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر حذف المنشور") }
+        }
+    }
+
+    fun createSocialStory(
+        author: UserProfile,
+        mediaType: String,
+        text: String,
+        backgroundHex: String = "#0B2559",
+        imageBase64: String? = null,
+        videoUri: String? = null,
+        onCreated: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isActionBusy.value = true
+            repository.createSocialStory(author, mediaType, text, backgroundHex, imageBase64, videoUri)
+                .onSuccess {
+                    _events.tryEmit("تم نشر القصة بنجاح")
+                    onCreated()
+                }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر نشر القصة") }
+            _isActionBusy.value = false
+        }
+    }
+
+    fun markSocialStorySeen(story: SocialStory) {
+        viewModelScope.launch { repository.markSocialStorySeen(story) }
+    }
+
+    fun deleteSocialStory(storyId: String) {
+        viewModelScope.launch {
+            repository.deleteSocialStory(storyId)
+                .onSuccess { _events.tryEmit("تم حذف القصة") }
+        }
+    }
+
+    fun createSocialGroup(
+        creator: UserProfile,
+        name: String,
+        description: String,
+        category: String = "عام",
+        coverHex: String = "#1D4ED8",
+        onCreated: (SocialGroup) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isActionBusy.value = true
+            repository.createSocialGroup(creator, name, description, category, coverHex)
+                .onSuccess { grp ->
+                    _events.tryEmit("تم إنشاء مجموعة \"${grp.name}\"")
+                    onCreated(grp)
+                }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر إنشاء المجموعة") }
+            _isActionBusy.value = false
+        }
+    }
+
+    fun toggleJoinSocialGroup(group: SocialGroup) {
+        viewModelScope.launch {
+            val joining = currentUserId !in group.memberUids
+            repository.toggleJoinSocialGroup(group)
+                .onSuccess {
+                    _events.tryEmit(if (joining) "انضممت إلى ${group.name}" else "غادرت ${group.name}")
+                }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر تحديث العضوية") }
+        }
+    }
+
+    fun toggleFollowUser(follower: UserProfile, targetUid: String, targetName: String, targetHandle: String) {
+        viewModelScope.launch {
+            repository.toggleFollowUser(follower, targetUid, targetName, targetHandle)
+                .onSuccess { nowFollowing ->
+                    _events.tryEmit(if (nowFollowing) "تمت متابعة $targetName" else "تم إلغاء متابعة $targetName")
+                }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر تحديث المتابعة") }
         }
     }
 

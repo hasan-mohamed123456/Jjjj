@@ -69,7 +69,10 @@ service cloud.firestore {
     }
 
     function isValidMessageType(t) {
-      return t in ['text', 'image', 'sticker', 'audio', 'poll', 'file', 'location', 'contact', 'call', 'system'];
+      return t in [
+        'text', 'image', 'sticker', 'audio', 'poll', 'file', 'location', 'contact', 'call', 'system',
+        'mood_delayed', 'multi_ending', 'sequence', 'key_locked'
+      ];
     }
 
     function isValidChat(data) {
@@ -127,6 +130,21 @@ service cloud.firestore {
              data.readBy is list && data.readBy.size() <= 25 && (data.readBy.size() == 0 || data.readBy[0] is string) &&
              data.starredBy is list && data.starredBy.size() <= 25 && (data.starredBy.size() == 0 || data.starredBy[0] is string) &&
              data.deleted is bool &&
+             (!('moodCondition' in data) || (data.moodCondition is string && data.moodCondition.size() <= 120)) &&
+             (!('releaseAtMillis' in data) || (data.releaseAtMillis is int && data.releaseAtMillis >= 0)) &&
+             (!('unlockedBy' in data) || (data.unlockedBy is list && data.unlockedBy.size() <= 25)) &&
+             (!('vaultHiddenBy' in data) || (data.vaultHiddenBy is list && data.vaultHiddenBy.size() <= 25)) &&
+             (!('endingOptions' in data) || (data.endingOptions is list && data.endingOptions.size() <= 5)) &&
+             (!('endingOutcomes' in data) || (data.endingOutcomes is list && data.endingOutcomes.size() <= 5)) &&
+             (!('chosenEndingIndex' in data) || (data.chosenEndingIndex is int && data.chosenEndingIndex >= 0 && data.chosenEndingIndex <= 4)) &&
+             (!('chosenEndingBy' in data) || (data.chosenEndingBy is string && data.chosenEndingBy.size() <= 128)) &&
+             (!('parentThreadId' in data) || (data.parentThreadId is string && data.parentThreadId.size() <= 128)) &&
+             (!('sequenceSteps' in data) || (data.sequenceSteps is list && data.sequenceSteps.size() <= 10)) &&
+             (!('sequenceUnlockedCount' in data) || (data.sequenceUnlockedCount is int && data.sequenceUnlockedCount >= 1 && data.sequenceUnlockedCount <= 10)) &&
+             (!('lockHint' in data) || (data.lockHint is string && data.lockHint.size() <= 160)) &&
+             (!('lockKeySalt' in data) || (data.lockKeySalt is string && data.lockKeySalt.size() <= 64)) &&
+             (!('lockKeyHash' in data) || (data.lockKeyHash is string && data.lockKeyHash.size() <= 128)) &&
+             (!('isUrgentKey' in data) || data.isUrgentKey is bool) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -278,7 +296,12 @@ service cloud.firestore {
                            'sharedContactName', 'sharedContactHandle',
                            'forwardedFromName', 'edited', 'expiresAtMillis',
                            'replyToMessageId', 'replyToSenderName', 'replyToText',
-                           'reactions', 'readBy', 'starredBy', 'deleted', 'createdAt', 'updatedAt'
+                           'reactions', 'readBy', 'starredBy', 'deleted',
+                           'moodCondition', 'releaseAtMillis', 'unlockedBy', 'vaultHiddenBy',
+                           'endingOptions', 'endingOutcomes', 'chosenEndingIndex', 'chosenEndingBy',
+                           'parentThreadId', 'sequenceSteps', 'sequenceUnlockedCount',
+                           'lockHint', 'lockKeySalt', 'lockKeyHash', 'isUrgentKey',
+                           'createdAt', 'updatedAt'
                          ]) &&
                          isValidMessage(incoming()) &&
                          exists(/databases/$(database)/documents/chats/$(chatId)) &&
@@ -296,7 +319,11 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt && (
                            (existing().senderId == request.auth.uid &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['text', 'edited', 'deleted', 'updatedAt'])) ||
-                           incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'readBy', 'starredBy', 'pollVotes', 'updatedAt'])
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'reactions', 'readBy', 'starredBy', 'pollVotes',
+                             'unlockedBy', 'vaultHiddenBy', 'chosenEndingIndex', 'chosenEndingBy',
+                             'sequenceUnlockedCount', 'updatedAt'
+                           ])
                          );
 
         allow delete: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && existing().senderId == request.auth.uid;
@@ -355,6 +382,153 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'durationSeconds', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(callId) && request.auth.uid in existing().memberUids;
+    }
+
+    // --- UNIFIED SOCIAL PLATFORM COLLECTIONS ---
+
+    function isValidSocialPost(data) {
+      return data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.authorHandle is string && data.authorHandle.size() <= 40 &&
+             data.sectionType in ['community', 'media', 'reel'] &&
+             data.caption is string && data.caption.size() <= 2000 &&
+             data.mediaImagesBase64 is list && data.mediaImagesBase64.size() <= 4 &&
+             data.categoryTag is string && data.categoryTag.size() <= 40 &&
+             data.likedBy is list && data.likedBy.size() <= 200 &&
+             data.reactionCounts is map &&
+             data.savedBy is list && data.savedBy.size() <= 200 &&
+             data.commentCount is int && data.commentCount >= 0 &&
+             data.shareCount is int && data.shareCount >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSocialStory(data) {
+      return data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.mediaType in ['text', 'image', 'video'] &&
+             data.text is string && data.text.size() <= 400 &&
+             data.backgroundHex is string && data.backgroundHex.size() >= 7 && data.backgroundHex.size() <= 9 &&
+             data.seenBy is list && data.seenBy.size() <= 200 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSocialGroup(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.description is string && data.description.size() <= 400 &&
+             data.category is string && data.category.size() <= 40 &&
+             data.coverHex is string && data.coverHex.size() >= 7 && data.coverHex.size() <= 9 &&
+             data.creatorId is string && data.creatorId.size() >= 1 && data.creatorId.size() <= 128 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 500 &&
+             data.memberCount is int && data.memberCount >= 1 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /social_posts/{postId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+                       isValidId(postId) &&
+                       incoming().authorId == request.auth.uid &&
+                       incoming().keys().hasAll(['authorId', 'authorName', 'authorHandle', 'sectionType', 'caption', 'mediaImagesBase64', 'categoryTag', 'likedBy', 'reactionCounts', 'savedBy', 'commentCount', 'shareCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorHandle', 'authorPhotoUrl', 'authorPhotoBase64', 'sectionType', 'caption', 'mediaImagesBase64', 'videoUri', 'reelAudioTitle', 'groupId', 'groupName', 'categoryTag', 'sharedFromTitle', 'likedBy', 'reactionCounts', 'savedBy', 'commentCount', 'shareCount', 'createdAt', 'updatedAt']) &&
+                       isValidSocialPost(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(postId) &&
+                       isValidSocialPost(incoming()) &&
+                       incoming().authorId == existing().authorId &&
+                       incoming().createdAt == existing().createdAt && (
+                         (existing().authorId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'categoryTag', 'updatedAt'])) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['likedBy', 'reactionCounts', 'savedBy', 'commentCount', 'shareCount', 'updatedAt'])
+                       );
+
+      allow delete: if isSignedIn() && isValidId(postId) && existing().authorId == request.auth.uid;
+
+      match /comments/{commentId} {
+        allow get, list: if isSignedIn() && isValidId(postId);
+
+        allow create: if isSignedIn() &&
+                         isValidId(postId) &&
+                         isValidId(commentId) &&
+                         incoming().postId == postId &&
+                         incoming().authorId == request.auth.uid &&
+                         incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 1000 &&
+                         incoming().authorName is string && incoming().authorName.size() >= 1 && incoming().authorName.size() <= 80 &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().keys().hasAll(['postId', 'authorId', 'authorName', 'authorHandle', 'text', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['postId', 'authorId', 'authorName', 'authorHandle', 'authorPhotoBase64', 'text', 'createdAt', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(postId) && isValidId(commentId) && existing().authorId == request.auth.uid;
+      }
+    }
+
+    match /social_stories/{storyId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+                       isValidId(storyId) &&
+                       incoming().authorId == request.auth.uid &&
+                       incoming().keys().hasAll(['authorId', 'authorName', 'mediaType', 'text', 'backgroundHex', 'seenBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorPhotoBase64', 'mediaType', 'imageBase64', 'videoUri', 'text', 'backgroundHex', 'seenBy', 'createdAt', 'updatedAt']) &&
+                       isValidSocialStory(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(storyId) &&
+                       isValidSocialStory(incoming()) &&
+                       incoming().authorId == existing().authorId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['seenBy', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(storyId) && existing().authorId == request.auth.uid;
+    }
+
+    match /social_groups/{groupId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+                       isValidId(groupId) &&
+                       incoming().creatorId == request.auth.uid &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().keys().hasAll(['name', 'description', 'category', 'coverHex', 'creatorId', 'memberUids', 'memberCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'description', 'category', 'coverHex', 'creatorId', 'memberUids', 'memberCount', 'createdAt', 'updatedAt']) &&
+                       isValidSocialGroup(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(groupId) &&
+                       isValidSocialGroup(incoming()) &&
+                       incoming().creatorId == existing().creatorId &&
+                       incoming().createdAt == existing().createdAt && (
+                         (existing().creatorId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'category', 'coverHex', 'updatedAt'])) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberCount', 'updatedAt'])
+                       );
+
+      allow delete: if isSignedIn() && isValidId(groupId) && existing().creatorId == request.auth.uid;
+    }
+
+    match /social_follows/{edgeId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+                       isValidId(edgeId) &&
+                       incoming().followerUid == request.auth.uid &&
+                       incoming().targetUid is string && incoming().targetUid.size() >= 1 && incoming().targetUid.size() <= 128 &&
+                       incoming().targetUid != request.auth.uid &&
+                       edgeId == (request.auth.uid + '_' + incoming().targetUid) &&
+                       incoming().followerName is string && incoming().followerName.size() >= 1 && incoming().followerName.size() <= 80 &&
+                       incoming().targetName is string && incoming().targetName.size() >= 1 && incoming().targetName.size() <= 80 &&
+                       incoming().targetHandle is string && incoming().targetHandle.size() <= 40 &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().keys().hasAll(['followerUid', 'targetUid', 'followerName', 'targetName', 'targetHandle', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['followerUid', 'targetUid', 'followerName', 'targetName', 'targetHandle', 'createdAt', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(edgeId) && existing().followerUid == request.auth.uid;
     }
   }
 }

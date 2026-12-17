@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -113,7 +114,8 @@ fun SettingsAndProfileScreen(
     onUpdateProfile: (UserProfile, String, String, String, String?, () -> Unit) -> Unit,
     onCopyHandle: (String) -> Unit,
     onLinkGoogleCloudClick: () -> Unit = {},
-    onSignOutClick: () -> Unit
+    onSignOutClick: () -> Unit,
+    onBack: (() -> Unit)? = null
 ) {
     val watsColors = LocalWatsChatColors.current
     val clipboard = LocalClipboardManager.current
@@ -134,6 +136,16 @@ fun SettingsAndProfileScreen(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
+            },
+            navigationIcon = {
+                if (onBack != null) {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back_button")) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "رجوع"
+                        )
+                    }
+                }
             },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = watsColors.topBarContainer)
         )

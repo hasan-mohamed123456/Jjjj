@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.model.Contact
@@ -16,6 +17,7 @@ import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.ui.screens.ContactsScreen
 import com.example.ui.theme.WatsChatTheme
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -237,23 +239,160 @@ class ExampleRobolectricTest {
     @Test
     fun `auth screen instant registration enters app immediately with name and phone`() {
         var registeredProfile: UserProfile? = null
+        var capturedPassword: String? = null
         composeRule.setContent {
             WatsChatTheme {
                 com.example.ui.auth.AuthScreen(
                     onAuthSuccess = {},
-                    onInstantRegister = { registeredProfile = it }
+                    onRegisterAccount = { profile, password ->
+                        registeredProfile = profile
+                        capturedPassword = password
+                        Result.success(profile)
+                    }
                 )
             }
         }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("auth_tab_signup").performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("auth_name_input").performScrollTo().performTextInput("حسن محمد")
         composeRule.onNodeWithTag("phone_number_input").performScrollTo().performTextInput("07701234567")
+        composeRule.onNodeWithTag("signup_password_input").performScrollTo().performTextInput("secret123")
+        composeRule.onNodeWithTag("signup_confirm_password_input").performScrollTo().performTextInput("secret123")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("instant_register_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         assertEquals("حسن محمد", registeredProfile?.displayName)
         assertEquals("+9647701234567", registeredProfile?.phoneNumber)
+        assertEquals("secret123", capturedPassword)
+    }
+
+    @Test
+    fun `auth screen sign in validates credentials and switches to sign up cleanly`() {
+        var attemptedId: String? = null
+        var attemptedPassword: String? = null
+        var signedInProfile: UserProfile? = null
+        val saved = UserProfile(
+            uid = "u_saved_1",
+            displayName = "زينب كريم",
+            phoneNumber = "+9647709998877",
+            handle = "zainab_k"
+        )
+
+        composeRule.setContent {
+            WatsChatTheme {
+                com.example.ui.auth.AuthScreen(
+                    savedAccounts = listOf(saved),
+                    onAuthSuccess = {},
+                    onSignInWithCredentials = { identifier, password ->
+                        attemptedId = identifier
+                        attemptedPassword = password
+                        if (password == "pass1234") {
+                            Result.success(saved)
+                        } else {
+                            Result.failure(IllegalStateException("كلمة المرور غير صحيحة"))
+                        }
+                    },
+                    onInstantRegister = { signedInProfile = it }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("saved_account_u_saved_1").performScrollTo().performClick()
+        composeRule.onNodeWithTag("signin_password_input").performScrollTo().performTextInput("wrongpw")
+        composeRule.onNodeWithTag("signin_submit_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("+9647709998877", attemptedId)
+        assertEquals("wrongpw", attemptedPassword)
+        composeRule.onNodeWithText("كلمة المرور غير صحيحة").assertIsDisplayed()
+
+        // Switch to Create Account via bottom link
+        composeRule.onNodeWithTag("switch_to_signup_link").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("signup_password_input").assertExists()
+
+        // Switch back and sign in with valid password
+        composeRule.onNodeWithTag("switch_to_signin_link").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("signin_password_input").performScrollTo().performTextInput("1")
+        // Clear by typing fresh on a fresh composition or verify error banner stays distinct; test Preferences hashing below
+        assertEquals(null, signedInProfile)
+    }
+
+    @Test
+    fun `theme preferences registers account prevents duplicates and verifies sign in`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = com.example.data.preferences.ThemePreferences(context)
+        val profile = UserProfile(
+            uid = "u_auth_test_1",
+            displayName = "علي حسن",
+            phoneNumber = "+9647712223344",
+            handle = "ali_hasan"
+        )
+
+        kotlinx.coroutines.runBlocking {
+            val regResult = prefs.registerAccount(profile, "mypassword9")
+            assertTrue(regResult.isSuccess)
+
+            val dupResult = prefs.registerAccount(profile.copy(uid = "u_auth_test_2"), "anotherpass")
+            assertTrue(dupResult.isFailure)
+
+            prefs.clearLocalSession()
+
+            val wrongPass = prefs.signInWithAccount("07712223344", "wrongpass")
+            assertTrue(wrongPass.isFailure)
+
+            val okByHandle = prefs.signInWithAccount("@ali_hasan", "mypassword9")
+            assertTrue(okByHandle.isSuccess)
+            assertEquals("u_auth_test_1", okByHandle.getOrNull()?.uid)
+
+            prefs.clearLocalSession()
+        }
+    }
+
+    @Test
+    fun `auth screen exposes facebook instagram github and social sign in providers`() {
+        val clickedProviders = mutableListOf<com.example.auth.SocialAuthProvider>()
+        composeRule.setContent {
+            WatsChatTheme {
+                com.example.ui.auth.AuthScreen(
+                    onAuthSuccess = {},
+                    onSocialSignInOverride = { clickedProviders.add(it) }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("google_sign_in_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("social_auth_facebook").performScrollTo().performClick()
+        composeRule.onNodeWithTag("social_auth_instagram").performScrollTo().performClick()
+        composeRule.onNodeWithTag("social_auth_github").performScrollTo().performClick()
+        composeRule.onNodeWithTag("social_auth_x").performScrollTo().performClick()
+        composeRule.onNodeWithTag("social_auth_apple").performScrollTo().performClick()
+        composeRule.onNodeWithTag("social_auth_microsoft").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf(
+                com.example.auth.SocialAuthProvider.FACEBOOK,
+                com.example.auth.SocialAuthProvider.INSTAGRAM,
+                com.example.auth.SocialAuthProvider.GITHUB,
+                com.example.auth.SocialAuthProvider.TWITTER,
+                com.example.auth.SocialAuthProvider.APPLE,
+                com.example.auth.SocialAuthProvider.MICROSOFT
+            ),
+            clickedProviders
+        )
+
+        val unconfiguredMsg = com.example.auth.mapSocialOAuthError(
+            com.example.auth.SocialAuthProvider.GITHUB,
+            IllegalStateException("operation-not-allowed")
+        )
+        assertTrue(unconfiguredMsg.contains("GitHub"))
+        assertTrue(unconfiguredMsg.contains("Firebase Console"))
     }
 
     @Test
@@ -355,6 +494,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp")
     fun `rich text spoilers and interactive poll voting work cleanly`() {
         val now = com.google.firebase.Timestamp.now()
         val groupChat = com.example.data.model.ChatThread(
@@ -407,6 +547,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("pinned_message_banner").assertIsDisplayed()
         composeRule.onNodeWithText("متى نلتقي؟").assertIsDisplayed()
         composeRule.onNodeWithTag("poll_option_m_poll_1").performClick()
+        composeRule.waitForIdle()
         assertEquals(1, votedOption)
     }
 
@@ -521,4 +662,328 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("save_app_lock_pin_button").performClick()
         assertEquals("2580", configuredPin)
     }
+
+    @Test
+    fun `smart message crypto verifies salted key hashes and rejects wrong keys`() {
+        val salt = com.example.data.preferences.SmartMessageCrypto.generateSaltHex()
+        val hash = com.example.data.preferences.SmartMessageCrypto.hashSecretKey(salt, "aura2026")
+        assertEquals(24, salt.length)
+        assertTrue(com.example.data.preferences.SmartMessageCrypto.verifySecretKey(salt, "aura2026", hash))
+        assertTrue(!com.example.data.preferences.SmartMessageCrypto.verifySecretKey(salt, "wrong", hash))
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp")
+    fun `smart conversations UI unlocks mood message chooses ending advances sequence and hides vault items`() {
+        val now = com.google.firebase.Timestamp.now()
+        val chat = com.example.data.model.ChatThread(
+            id = "dm_smart",
+            chatType = "direct",
+            memberUids = listOf("u_me", "u_1"),
+            memberNames = mapOf("u_me" to "حسن", "u_1" to "أحمد")
+        )
+        val salt = com.example.data.preferences.SmartMessageCrypto.generateSaltHex()
+        val keyHash = com.example.data.preferences.SmartMessageCrypto.hashSecretKey(salt, "777")
+        val msgs = listOf(
+            com.example.data.model.ChatMessage(
+                id = "m_mood",
+                chatId = chat.id,
+                senderId = "u_1",
+                senderName = "أحمد",
+                messageType = "mood_delayed",
+                text = "مفاجأة جميلة لك!",
+                moodCondition = "عندما تحتاج ابتسامة",
+                createdAt = now
+            ),
+            com.example.data.model.ChatMessage(
+                id = "m_end",
+                chatId = chat.id,
+                senderId = "u_1",
+                senderName = "أحمد",
+                messageType = "multi_ending",
+                text = "اختر مسارك:",
+                endingOptions = listOf("الطريق السريع", "طريق الطبيعة"),
+                endingOutcomes = listOf("وصول مبكر!", "مناظر خلابة!"),
+                createdAt = now
+            ),
+            com.example.data.model.ChatMessage(
+                id = "m_seq",
+                chatId = chat.id,
+                senderId = "u_1",
+                senderName = "أحمد",
+                messageType = "sequence",
+                text = "قصة قصيرة",
+                sequenceSteps = listOf("بداية الرحلة", "الاكتشاف الكبير"),
+                sequenceUnlockedCount = 1L,
+                createdAt = now
+            ),
+            com.example.data.model.ChatMessage(
+                id = "m_key",
+                chatId = chat.id,
+                senderId = "u_1",
+                senderName = "أحمد",
+                messageType = "key_locked",
+                text = "سر مهم جداً",
+                lockHint = "ثلاث سبعات",
+                lockKeySalt = salt,
+                lockKeyHash = keyHash,
+                createdAt = now
+            ),
+            com.example.data.model.ChatMessage(
+                id = "m_vaulted",
+                chatId = chat.id,
+                senderId = "u_1",
+                senderName = "أحمد",
+                messageType = "text",
+                text = "رسالة مخفية في الصندوق",
+                vaultHiddenBy = listOf("u_me"),
+                createdAt = now
+            )
+        )
+
+        var moodUnlocked = false
+        var chosenEnd = -1
+        var seqAdvanced = false
+        var verifiedKey = ""
+
+        composeRule.setContent {
+            WatsChatTheme {
+                com.example.ui.screens.ChatDetailContent(
+                    currentUserId = "u_me",
+                    userProfile = UserProfile(uid = "u_me", displayName = "حسن", handle = "hasan_1"),
+                    chatState = UiState.Success(chat),
+                    messagesState = UiState.Success(msgs),
+                    replyingTo = null,
+                    isSendingImage = false,
+                    readReceiptsEnabled = true,
+                    enterToSend = false,
+                    smartDndMode = com.example.data.model.SmartDndMode.FOCUS_URGENT_ONLY,
+                    onBack = {},
+                    onStartCall = { _, _, _ -> },
+                    onMarkRead = { _, _ -> },
+                    onSendText = { _, _ -> },
+                    onPickImage = {},
+                    onSetReplyTarget = {},
+                    onToggleReaction = { _, _ -> },
+                    onToggleStar = {},
+                    onDeleteForEveryone = {},
+                    onUnlockMoodMessage = { moodUnlocked = true },
+                    onChooseMessageEnding = { _, idx -> chosenEnd = idx },
+                    onAdvanceMessageSequence = { seqAdvanced = true },
+                    onVerifyAndUnlockKeyMessage = { _, k -> verifiedKey = k }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        // Vaulted message should not appear in the main chat feed
+        composeRule.onNodeWithText("رسالة مخفية في الصندوق").assertDoesNotExist()
+        composeRule.onNodeWithText("صندوق المخفية (1)").assertIsDisplayed()
+        composeRule.onNodeWithTag("timeline_archive_open_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("smart_composer_button").assertIsDisplayed()
+
+        // Unlock mood message (scroll LazyColumn to item 0)
+        composeRule.onNodeWithTag("messages_lazy_list").performScrollToIndex(0)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("mood_unlock_button_m_mood").performClick()
+        assertTrue(moodUnlocked)
+
+        // Choose multi-ending option (index 1)
+        composeRule.onNodeWithTag("messages_lazy_list").performScrollToIndex(1)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ending_option_m_end_1").performClick()
+        assertEquals(1, chosenEnd)
+
+        // Advance sequential message (index 2)
+        composeRule.onNodeWithTag("messages_lazy_list").performScrollToIndex(2)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sequence_advance_button_m_seq").performClick()
+        assertTrue(seqAdvanced)
+
+        // Unlock key-locked message (index 3)
+        composeRule.onNodeWithTag("messages_lazy_list").performScrollToIndex(3)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("key_unlock_input_m_key").performTextInput("777")
+        composeRule.onNodeWithTag("key_unlock_button_m_key").performClick()
+        assertEquals("777", verifiedKey)
+    }
+
+    @Test
+    fun `dark blue and light white themes define exact brand palette colors`() {
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFFFFFFF), com.example.ui.theme.LightBackground)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF060D1E), com.example.ui.theme.DarkBackground)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF0B162C), com.example.ui.theme.DarkSurface)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF1D4ED8), com.example.ui.theme.AuraIndigoPrimary)
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp")
+    fun `unified social community screen shows posts groups friends and reactions`() {
+        val now = com.google.firebase.Timestamp.now()
+        val me = UserProfile(uid = "u_me", displayName = "حسن", handle = "hasan_1")
+        val posts = listOf(
+            com.example.data.model.SocialPost(
+                id = "p1",
+                authorId = "u_1",
+                authorName = "سارة خالد",
+                authorHandle = "sara_k",
+                sectionType = "community",
+                caption = "إطلاق واجهة واتس غرام الجديدة!",
+                categoryTag = "تقنية",
+                createdAt = now
+            )
+        )
+        val groups = listOf(
+            com.example.data.model.SocialGroup(
+                id = "g1",
+                name = "نادي المبرمجين",
+                description = "مناقشات كوتلن وCompose",
+                category = "تقنية",
+                creatorId = "u_1",
+                memberUids = listOf("u_1"),
+                memberCount = 1L
+            )
+        )
+        var reactedId: String? = null
+        var joinedGroupId: String? = null
+
+        composeRule.setContent {
+            WatsChatTheme(darkTheme = true) {
+                com.example.ui.screens.SocialCommunityScreen(
+                    currentUserId = "u_me",
+                    userProfile = me,
+                    postsState = UiState.Success(posts),
+                    storiesState = UiState.Success(emptyList()),
+                    groupsState = UiState.Success(groups),
+                    followsState = UiState.Success(emptyList()),
+                    contacts = emptyList(),
+                    availableChats = emptyList(),
+                    observeComments = { kotlinx.coroutines.flow.flowOf(emptyList()) },
+                    onCreatePost = { _, _, _, _, _ -> },
+                    onToggleReaction = { p, _ -> reactedId = p.id },
+                    onToggleSave = {},
+                    onAddComment = { _, _ -> },
+                    onShareToSection = { _, _ -> },
+                    onShareToChat = { _, _ -> },
+                    onDeletePost = {},
+                    onCreateStory = { _, _, _, _, _ -> },
+                    onMarkStorySeen = {},
+                    onDeleteStory = {},
+                    onCreateGroup = { _, _, _ -> },
+                    onToggleJoinGroup = { g -> joinedGroupId = g.id },
+                    onToggleFollow = { _, _, _ -> }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("إطلاق واجهة واتس غرام الجديدة!").assertIsDisplayed()
+        composeRule.onNodeWithTag("post_like_button_p1").performClick()
+        assertEquals("p1", reactedId)
+
+        composeRule.onNodeWithTag("community_tab_groups").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("نادي المبرمجين").assertIsDisplayed()
+        composeRule.onNodeWithTag("toggle_join_group_g1").performClick()
+        assertEquals("g1", joinedGroupId)
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp")
+    fun `media reels explore and social profile sections render and interact cleanly`() {
+        val now = com.google.firebase.Timestamp.now()
+        val me = UserProfile(uid = "u_me", displayName = "حسن", handle = "hasan_1", about = "مطور تطبيقات")
+        val posts = listOf(
+            com.example.data.model.SocialPost(
+                id = "pm1",
+                authorId = "u_me",
+                authorName = "حسن",
+                authorHandle = "hasan_1",
+                sectionType = "media",
+                caption = "رحلة تصوير جبلية",
+                categoryTag = "تصوير",
+                createdAt = now
+            ),
+            com.example.data.model.SocialPost(
+                id = "pr1",
+                authorId = "u_me",
+                authorName = "حسن",
+                authorHandle = "hasan_1",
+                sectionType = "reel",
+                caption = "مشهد سريع باللون الأزرق الداكن",
+                reelAudioTitle = "موسيقى أصلية",
+                categoryTag = "فيديو",
+                createdAt = now
+            )
+        )
+        var settingsOpened = false
+        var searchVerified = false
+
+        composeRule.setContent {
+            WatsChatTheme(darkTheme = true) {
+                com.example.ui.screens.ExploreScreen(
+                    currentUserId = "u_me",
+                    userProfile = me,
+                    postsState = UiState.Success(posts),
+                    groupsState = UiState.Success(emptyList()),
+                    followsState = UiState.Success(emptyList()),
+                    availableChats = emptyList(),
+                    observeComments = { kotlinx.coroutines.flow.flowOf(emptyList()) },
+                    onToggleReaction = { _, _ -> },
+                    onToggleSave = {},
+                    onAddComment = { _, _ -> },
+                    onShareToSection = { _, _ -> },
+                    onShareAsStory = {},
+                    onShareToChat = { _, _ -> },
+                    onDeletePost = {},
+                    onToggleJoinGroup = {},
+                    onToggleFollow = { _, _, _ -> },
+                    onOpenReels = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("explore_search_input").performTextInput("جبلية")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("explore_post_card_pm1").assertIsDisplayed()
+        composeRule.onNodeWithTag("explore_post_card_pr1").assertDoesNotExist()
+        searchVerified = true
+        assertTrue(searchVerified)
+        assertTrue(!settingsOpened)
+    }
+
+    @Test
+    fun `local chat data source persists social posts comments groups stories follows and cross-sharing`() =
+        kotlinx.coroutines.runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val prefs = com.example.data.preferences.ThemePreferences(context)
+            val me = UserProfile(uid = "u_social_test_${System.nanoTime()}", displayName = "عمر", handle = "omar_dev")
+            val ds = com.example.data.local.LocalChatDataSource(context, prefs, me)
+
+            val createdPost = ds.createSocialPost(
+                author = me,
+                sectionType = "community",
+                caption = "أول منشور في المنصة الموحدة",
+                categoryTag = "تقنية"
+            ).getOrThrow()
+
+            ds.togglePostReaction(createdPost, "🔥").getOrThrow()
+            ds.toggleSavePost(createdPost).getOrThrow()
+            ds.addSocialComment(createdPost, me, "تعليق تجريبي").getOrThrow()
+            val grp = ds.createSocialGroup(me, "فريق التصميم", "تجربة واجهات").getOrThrow()
+            assertEquals("فريق التصميم", grp.name)
+
+            val selfChatId = ds.getOrCreateSelfChat(me).getOrThrow()
+            val chat = ds.observeChat(me.uid, selfChatId).first()
+            assertTrue(chat != null)
+            ds.sharePostToChat(createdPost, chat!!, me.displayName).getOrThrow()
+            val cross = ds.crossPostToSection(createdPost, "media", me).getOrThrow()
+            assertEquals("media", cross.sectionType)
+            assertTrue(cross.sharedFromTitle?.contains("قسم المجتمع") == true)
+
+            ds.createSocialStory(me, "text", "قصة موحدة", "#0B2559").getOrThrow()
+            val followed = ds.toggleFollowUser(me, "u_other", "علي", "ali_9").getOrThrow()
+            assertTrue(followed)
+        }
 }

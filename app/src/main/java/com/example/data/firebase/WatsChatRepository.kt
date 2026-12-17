@@ -7,6 +7,11 @@ import com.example.data.model.ChatMessage
 import com.example.data.model.ChatThread
 import com.example.data.model.Contact
 import com.example.data.model.PublicHandle
+import com.example.data.model.SocialComment
+import com.example.data.model.SocialFollow
+import com.example.data.model.SocialGroup
+import com.example.data.model.SocialPost
+import com.example.data.model.SocialStory
 import com.example.data.model.StatusUpdate
 import com.example.data.model.UserProfile
 import com.example.data.preferences.ThemePreferences
@@ -1128,7 +1133,20 @@ class WatsChatRepository(
             val cleanContactName = draft.sharedContactName?.trim()?.take(80)?.takeIf { it.isNotEmpty() }
             val cleanContactHandle = draft.sharedContactHandle?.trim()?.take(35)?.takeIf { it.isNotEmpty() }
 
+            val cleanMood = draft.moodCondition?.trim()?.take(120)?.takeIf { it.isNotEmpty() }
+            val cleanEndOpts = draft.endingOptions.map { it.trim().take(80) }.filter { it.isNotEmpty() }.take(5)
+            val cleanEndOutcomes = draft.endingOutcomes.map { it.trim().take(400) }.take(cleanEndOpts.size)
+            val cleanSeqSteps = draft.sequenceSteps.map { it.trim().take(500) }.filter { it.isNotEmpty() }.take(10)
+            val cleanLockHint = draft.lockHint?.trim()?.take(160)?.takeIf { it.isNotEmpty() }
+            val cleanLockSalt = draft.lockKeySalt?.trim()?.take(64)?.takeIf { it.isNotEmpty() }
+            val cleanLockHash = draft.lockKeyHash?.trim()?.take(128)?.takeIf { it.isNotEmpty() }
+            val cleanParentThreadId = draft.parentThreadId?.trim()?.take(128)?.takeIf { it.isNotEmpty() }
+
             val messageType = when {
+                draft.messageType == "mood_delayed" && cleanMood != null && cleanText.isNotEmpty() -> "mood_delayed"
+                draft.messageType == "multi_ending" && cleanEndOpts.size >= 2 && cleanText.isNotEmpty() -> "multi_ending"
+                draft.messageType == "sequence" && cleanSeqSteps.size >= 2 -> "sequence"
+                draft.messageType == "key_locked" && cleanLockSalt != null && cleanLockHash != null && cleanText.isNotEmpty() -> "key_locked"
                 draft.messageType == "sticker" && cleanImage != null -> "sticker"
                 cleanPollQ != null && cleanPollOpts.size >= 2 -> "poll"
                 cleanAudio != null -> "audio"
@@ -1142,6 +1160,10 @@ class WatsChatRepository(
             require(messageType != "text" || cleanText.isNotEmpty()) { "الرسالة فارغة" }
 
             val previewText = when (messageType) {
+                "mood_delayed" -> "💌 رسالة مؤجلة شعورياً: $cleanMood"
+                "multi_ending" -> "🎭 رسالة متعددة النهايات"
+                "sequence" -> "🔗 رسالة متسلسلة (${cleanSeqSteps.size} خطوات)"
+                "key_locked" -> "🔑 رسالة مقفلة بمفتاح"
                 "sticker" -> if (cleanText.isNotEmpty()) "✨ ملصق: $cleanText" else "✨ ملصق"
                 "poll" -> "📊 استطلاع: $cleanPollQ"
                 "audio" -> "🎤 رسالة صوتية (${draft.audioDurationSec} ث)"
@@ -1149,7 +1171,7 @@ class WatsChatRepository(
                 "location" -> "📍 موقع: $cleanLocLabel"
                 "contact" -> "👤 جهة اتصال: $cleanContactName"
                 "image" -> if (cleanText.isNotEmpty()) "📷 $cleanText" else "📷 صورة"
-                else -> cleanText
+                else -> if (draft.initialVaultHidden) "🔐 رسالة في صندوق المخفية" else cleanText
             }.take(500)
 
             val expiresAt = if (chat.disappearingSeconds > 0L) {
@@ -1168,7 +1190,7 @@ class WatsChatRepository(
                 "senderName" to senderName.trim().take(80).ifEmpty { "أنا" },
                 "memberUids" to chat.memberUids,
                 "messageType" to messageType,
-                "text" to cleanText,
+                "text" to if (messageType == "sequence" && cleanText.isEmpty()) cleanSeqSteps.firstOrNull().orEmpty() else cleanText,
                 "imageBase64" to cleanImage,
                 "audioBase64" to cleanAudio,
                 "audioDurationSec" to if (cleanAudio != null) draft.audioDurationSec.coerceIn(0L, 300L) else null,
@@ -1202,6 +1224,19 @@ class WatsChatRepository(
                 "readBy" to listOf(uid),
                 "starredBy" to emptyList<String>(),
                 "deleted" to false,
+                "moodCondition" to cleanMood,
+                "releaseAtMillis" to draft.releaseAtMillis?.takeIf { it > 0L },
+                "unlockedBy" to if (messageType == "mood_delayed" || messageType == "key_locked") listOf(uid) else null,
+                "vaultHiddenBy" to if (draft.initialVaultHidden) chat.memberUids else null,
+                "endingOptions" to if (messageType == "multi_ending") cleanEndOpts else null,
+                "endingOutcomes" to if (messageType == "multi_ending") cleanEndOutcomes else null,
+                "parentThreadId" to cleanParentThreadId,
+                "sequenceSteps" to if (messageType == "sequence") cleanSeqSteps else null,
+                "sequenceUnlockedCount" to if (messageType == "sequence") 1L else null,
+                "lockHint" to cleanLockHint,
+                "lockKeySalt" to cleanLockSalt,
+                "lockKeyHash" to cleanLockHash,
+                "isUrgentKey" to if (draft.isUrgentKey) true else null,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null } as Map<String, Any>
@@ -1212,17 +1247,24 @@ class WatsChatRepository(
 
             val batch = db.batch()
             batch.set(msgRef, msgPayload)
-            batch.update(
-                db.collection("chats").document(chat.id),
-                mapOf(
-                    "lastMessageText" to previewText,
-                    "lastMessageSenderId" to uid,
-                    "lastMessageType" to messageType,
-                    "lastMessageAt" to FieldValue.serverTimestamp(),
-                    "unreadCounts" to updatedUnread,
-                    "updatedAt" to FieldValue.serverTimestamp()
+            if (cleanParentThreadId == null) {
+                batch.update(
+                    db.collection("chats").document(chat.id),
+                    mapOf(
+                        "lastMessageText" to previewText,
+                        "lastMessageSenderId" to uid,
+                        "lastMessageType" to messageType,
+                        "lastMessageAt" to FieldValue.serverTimestamp(),
+                        "unreadCounts" to updatedUnread,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            )
+            } else {
+                batch.update(
+                    db.collection("chats").document(chat.id),
+                    mapOf("updatedAt" to FieldValue.serverTimestamp())
+                )
+            }
             batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1320,6 +1362,102 @@ class WatsChatRepository(
                 .update(
                     mapOf(
                         "starredBy" to updated,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun unlockSmartMessage(chatId: String, message: ChatMessage): Result<Unit> {
+        val path = "chats/$chatId/messages/${message.id}"
+        return try {
+            val uid = requireUserId()
+            val updated = (message.unlockedBy + uid).distinct().take(25)
+            db.collection("chats").document(chatId)
+                .collection("messages").document(message.id)
+                .update(
+                    mapOf(
+                        "unlockedBy" to updated,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun toggleVaultHidden(chatId: String, message: ChatMessage, hide: Boolean): Result<Unit> {
+        val path = "chats/$chatId/messages/${message.id}"
+        return try {
+            val uid = requireUserId()
+            val updated = if (hide) {
+                (message.vaultHiddenBy + uid).distinct().take(25)
+            } else {
+                message.vaultHiddenBy.filter { it != uid }
+            }
+            db.collection("chats").document(chatId)
+                .collection("messages").document(message.id)
+                .update(
+                    mapOf(
+                        "vaultHiddenBy" to updated,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun chooseMessageEnding(chatId: String, message: ChatMessage, optionIndex: Int): Result<Unit> {
+        val path = "chats/$chatId/messages/${message.id}"
+        return try {
+            val uid = requireUserId()
+            if (optionIndex !in message.endingOptions.indices || message.chosenEndingIndex != null) {
+                return Result.success(Unit)
+            }
+            db.collection("chats").document(chatId)
+                .collection("messages").document(message.id)
+                .update(
+                    mapOf(
+                        "chosenEndingIndex" to optionIndex.toLong(),
+                        "chosenEndingBy" to uid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun advanceMessageSequence(chatId: String, message: ChatMessage): Result<Unit> {
+        val path = "chats/$chatId/messages/${message.id}"
+        return try {
+            requireUserId()
+            val maxSteps = message.sequenceSteps.size.coerceAtLeast(1).toLong()
+            val nextCount = (message.sequenceUnlockedCount + 1L).coerceIn(1L, maxSteps)
+            db.collection("chats").document(chatId)
+                .collection("messages").document(message.id)
+                .update(
+                    mapOf(
+                        "sequenceUnlockedCount" to nextCount,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -1538,6 +1676,559 @@ class WatsChatRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- UNIFIED SOCIAL PLATFORM (Sections 2-6) ---
+
+    override fun observeSocialPosts(): Flow<List<SocialPost>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            wrapFlow(
+                path = "social_posts",
+                uid = uid,
+                upstream = db.collection("social_posts")
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            SocialPost::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    }
+            )
+        )
+    }
+
+    override fun observePostComments(postId: String): Flow<List<SocialComment>> = flow {
+        val uid = requireUserId()
+        require(postId.isNotBlank()) { "Post ID required" }
+        val path = "social_posts/$postId/comments"
+        emitAll(
+            wrapFlow(
+                path = path,
+                uid = uid,
+                upstream = db.collection("social_posts").document(postId)
+                    .collection("comments")
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            SocialComment::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ).sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                    }
+            )
+        )
+    }
+
+    override fun observeSocialStories(): Flow<List<SocialStory>> = flow {
+        val uid = requireUserId()
+        val cutoffMillis = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+        emitAll(
+            wrapFlow(
+                path = "social_stories",
+                uid = uid,
+                upstream = db.collection("social_stories")
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            SocialStory::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ).filter { story ->
+                            val ts = story.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+                            ts >= cutoffMillis
+                        }.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    }
+            )
+        )
+    }
+
+    override fun observeSocialGroups(): Flow<List<SocialGroup>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            wrapFlow(
+                path = "social_groups",
+                uid = uid,
+                upstream = db.collection("social_groups")
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            SocialGroup::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ).sortedByDescending { it.memberCount }
+                    }
+            )
+        )
+    }
+
+    override fun observeSocialFollows(): Flow<List<SocialFollow>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            wrapFlow(
+                path = "social_follows",
+                uid = uid,
+                upstream = db.collection("social_follows")
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            SocialFollow::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }
+            )
+        )
+    }
+
+    override suspend fun createSocialPost(
+        author: UserProfile,
+        sectionType: String,
+        caption: String,
+        mediaImagesBase64: List<String>,
+        videoUri: String?,
+        reelAudioTitle: String?,
+        groupId: String?,
+        groupName: String?,
+        categoryTag: String,
+        sharedFromTitle: String?
+    ): Result<SocialPost> {
+        val path = "social_posts"
+        return try {
+            val uid = requireUserId()
+            val cleanSection = when (sectionType) {
+                "media", "reel" -> sectionType
+                else -> "community"
+            }
+            val cleanCaption = caption.trim().take(2000)
+            val cleanImages = mediaImagesBase64
+                .mapNotNull { it.trim().takeIf { b -> b.isNotBlank() && b.length <= 120_000 } }
+                .take(4)
+            val cleanVideo = videoUri?.trim()?.takeIf { it.isNotBlank() }?.take(600)
+            require(cleanCaption.isNotEmpty() || cleanImages.isNotEmpty() || cleanVideo != null) {
+                "أضف نصاً أو صورة أو فيديو للنشر"
+            }
+            val docRef = db.collection("social_posts").document()
+            val payload = mutableMapOf<String, Any?>(
+                "authorId" to uid,
+                "authorName" to author.displayName.trim().take(80).ifEmpty { "أنا" },
+                "authorHandle" to author.handle.trim().take(40),
+                "authorPhotoUrl" to author.photoUrl?.take(500)?.takeIf { it.isNotBlank() },
+                "authorPhotoBase64" to author.photoBase64?.take(65_000)?.takeIf { it.isNotBlank() },
+                "sectionType" to cleanSection,
+                "caption" to cleanCaption,
+                "mediaImagesBase64" to cleanImages,
+                "videoUri" to cleanVideo,
+                "reelAudioTitle" to reelAudioTitle?.trim()?.take(80)?.takeIf { it.isNotBlank() },
+                "groupId" to groupId?.trim()?.take(128)?.takeIf { it.isNotBlank() },
+                "groupName" to groupName?.trim()?.take(80)?.takeIf { it.isNotBlank() },
+                "categoryTag" to categoryTag.trim().take(40).ifEmpty { "عام" },
+                "sharedFromTitle" to sharedFromTitle?.trim()?.take(140)?.takeIf { it.isNotBlank() },
+                "likedBy" to emptyList<String>(),
+                "reactionCounts" to emptyMap<String, Long>(),
+                "savedBy" to emptyList<String>(),
+                "commentCount" to 0L,
+                "shareCount" to 0L,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null } as Map<String, Any>
+            docRef.set(payload).await()
+            Result.success(
+                SocialPost(
+                    id = docRef.id,
+                    authorId = uid,
+                    authorName = author.displayName.ifBlank { "أنا" },
+                    authorHandle = author.handle,
+                    authorPhotoUrl = author.photoUrl,
+                    authorPhotoBase64 = author.photoBase64,
+                    sectionType = cleanSection,
+                    caption = cleanCaption,
+                    mediaImagesBase64 = cleanImages,
+                    videoUri = cleanVideo,
+                    reelAudioTitle = reelAudioTitle,
+                    groupId = groupId,
+                    groupName = groupName,
+                    categoryTag = categoryTag.ifBlank { "عام" },
+                    sharedFromTitle = sharedFromTitle
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun togglePostReaction(post: SocialPost, reactionKey: String): Result<Unit> {
+        val path = "social_posts/${post.id}"
+        return try {
+            val uid = requireUserId()
+            val cleanKey = reactionKey.trim().ifEmpty { "❤️" }.take(8)
+            val alreadyLiked = uid in post.likedBy
+            val nextLiked = if (alreadyLiked) {
+                post.likedBy.filter { it != uid }
+            } else {
+                (post.likedBy + uid).distinct().take(200)
+            }
+            val nextCounts = post.reactionCounts.toMutableMap()
+            val cur = nextCounts[cleanKey] ?: 0L
+            if (alreadyLiked) {
+                if (cur <= 1L) nextCounts.remove(cleanKey) else nextCounts[cleanKey] = cur - 1L
+            } else {
+                nextCounts[cleanKey] = cur + 1L
+            }
+            db.collection("social_posts").document(post.id).update(
+                mapOf(
+                    "likedBy" to nextLiked,
+                    "reactionCounts" to nextCounts,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun toggleSavePost(post: SocialPost): Result<Unit> {
+        val path = "social_posts/${post.id}"
+        return try {
+            val uid = requireUserId()
+            val nextSaved = if (uid in post.savedBy) {
+                post.savedBy.filter { it != uid }
+            } else {
+                (post.savedBy + uid).distinct().take(200)
+            }
+            db.collection("social_posts").document(post.id).update(
+                mapOf(
+                    "savedBy" to nextSaved,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun addSocialComment(post: SocialPost, author: UserProfile, text: String): Result<Unit> {
+        val path = "social_posts/${post.id}/comments"
+        return try {
+            val uid = requireUserId()
+            val clean = text.trim().take(1000)
+            require(clean.isNotEmpty()) { "أدخل نص التعليق" }
+            val commentRef = db.collection("social_posts").document(post.id)
+                .collection("comments").document()
+            val payload = mutableMapOf<String, Any?>(
+                "postId" to post.id,
+                "authorId" to uid,
+                "authorName" to author.displayName.trim().take(80).ifEmpty { "أنا" },
+                "authorHandle" to author.handle.trim().take(40),
+                "authorPhotoBase64" to author.photoBase64?.take(65_000)?.takeIf { it.isNotBlank() },
+                "text" to clean,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null } as Map<String, Any>
+            commentRef.set(payload).await()
+            db.collection("social_posts").document(post.id).update(
+                mapOf(
+                    "commentCount" to (post.commentCount + 1L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun sharePostToChat(
+        post: SocialPost,
+        chat: ChatThread,
+        senderName: String
+    ): Result<Unit> {
+        val path = "social_posts/${post.id}"
+        return try {
+            requireUserId()
+            val sectionName = when (post.sectionType) {
+                "media" -> "قسم الصور والألبومات"
+                "reel" -> "قسم الريلز"
+                else -> "قسم المجتمع"
+            }
+            val snippet = buildString {
+                append("🔗 مشاركة من $sectionName (@${post.authorHandle.ifBlank { post.authorName }})")
+                if (post.caption.isNotBlank()) {
+                    append("\n")
+                    append(post.caption.take(300))
+                }
+            }
+            val sent = sendRichMessage(
+                chat = chat,
+                senderName = senderName,
+                draft = MessageContentDraft(
+                    messageType = if (post.mediaImagesBase64.isNotEmpty()) "image" else "text",
+                    text = snippet,
+                    imageBase64 = post.mediaImagesBase64.firstOrNull(),
+                    forwardedFromName = post.authorName
+                )
+            )
+            if (sent.isFailure) return sent
+            db.collection("social_posts").document(post.id).update(
+                mapOf(
+                    "shareCount" to (post.shareCount + 1L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun crossPostToSection(
+        post: SocialPost,
+        targetSection: String,
+        author: UserProfile
+    ): Result<SocialPost> {
+        val originLabel = when (post.sectionType) {
+            "media" -> "قسم الصور"
+            "reel" -> "قسم الريلز"
+            else -> "قسم المجتمع"
+        }
+        val created = createSocialPost(
+            author = author,
+            sectionType = targetSection,
+            caption = post.caption,
+            mediaImagesBase64 = post.mediaImagesBase64,
+            videoUri = post.videoUri,
+            reelAudioTitle = post.reelAudioTitle,
+            categoryTag = post.categoryTag,
+            sharedFromTitle = "مُعاد نشره من $originLabel • ${post.authorName}"
+        )
+        if (created.isSuccess) {
+            try {
+                db.collection("social_posts").document(post.id).update(
+                    mapOf(
+                        "shareCount" to (post.shareCount + 1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } catch (_: Exception) {
+            }
+        }
+        return created
+    }
+
+    override suspend fun deleteSocialPost(postId: String): Result<Unit> {
+        val path = "social_posts/$postId"
+        return try {
+            requireUserId()
+            db.collection("social_posts").document(postId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun createSocialStory(
+        author: UserProfile,
+        mediaType: String,
+        text: String,
+        backgroundHex: String,
+        imageBase64: String?,
+        videoUri: String?
+    ): Result<Unit> {
+        val path = "social_stories"
+        return try {
+            val uid = requireUserId()
+            val cleanType = when (mediaType) {
+                "image", "video" -> mediaType
+                else -> "text"
+            }
+            val cleanText = text.trim().take(400).ifEmpty {
+                when (cleanType) {
+                    "video" -> "🎥 قصة فيديو"
+                    "image" -> "📷 قصة صورة"
+                    else -> "✨ لحظة جديدة"
+                }
+            }
+            val payload = mutableMapOf<String, Any?>(
+                "authorId" to uid,
+                "authorName" to author.displayName.trim().take(80).ifEmpty { "أنا" },
+                "authorPhotoBase64" to author.photoBase64?.take(65_000)?.takeIf { it.isNotBlank() },
+                "mediaType" to cleanType,
+                "imageBase64" to imageBase64?.take(120_000)?.takeIf { it.isNotBlank() },
+                "videoUri" to videoUri?.take(600)?.takeIf { it.isNotBlank() },
+                "text" to cleanText,
+                "backgroundHex" to backgroundHex,
+                "seenBy" to listOf(uid),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null } as Map<String, Any>
+            db.collection("social_stories").document().set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun markSocialStorySeen(story: SocialStory): Result<Unit> {
+        val path = "social_stories/${story.id}"
+        return try {
+            val uid = requireUserId()
+            if (uid in story.seenBy) return Result.success(Unit)
+            val updated = (story.seenBy + uid).distinct().take(200)
+            db.collection("social_stories").document(story.id).update(
+                mapOf(
+                    "seenBy" to updated,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun deleteSocialStory(storyId: String): Result<Unit> {
+        val path = "social_stories/$storyId"
+        return try {
+            requireUserId()
+            db.collection("social_stories").document(storyId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun createSocialGroup(
+        creator: UserProfile,
+        name: String,
+        description: String,
+        category: String,
+        coverHex: String
+    ): Result<SocialGroup> {
+        val path = "social_groups"
+        return try {
+            val uid = requireUserId()
+            val cleanName = name.trim().take(80)
+            require(cleanName.isNotEmpty()) { "أدخل اسم المجموعة" }
+            val cleanDesc = description.trim().take(400)
+            val cleanCat = category.trim().take(40).ifEmpty { "عام" }
+            val docRef = db.collection("social_groups").document()
+            val payload = mapOf(
+                "name" to cleanName,
+                "description" to cleanDesc,
+                "category" to cleanCat,
+                "coverHex" to coverHex,
+                "creatorId" to uid,
+                "memberUids" to listOf(uid),
+                "memberCount" to 1L,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.set(payload).await()
+            Result.success(
+                SocialGroup(
+                    id = docRef.id,
+                    name = cleanName,
+                    description = cleanDesc,
+                    category = cleanCat,
+                    coverHex = coverHex,
+                    creatorId = uid,
+                    memberUids = listOf(uid),
+                    memberCount = 1L
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun toggleJoinSocialGroup(group: SocialGroup): Result<Unit> {
+        val path = "social_groups/${group.id}"
+        return try {
+            val uid = requireUserId()
+            val nextMembers = if (uid in group.memberUids) {
+                if (group.memberUids.size <= 1) group.memberUids else group.memberUids.filter { it != uid }
+            } else {
+                (group.memberUids + uid).distinct().take(500)
+            }
+            db.collection("social_groups").document(group.id).update(
+                mapOf(
+                    "memberUids" to nextMembers,
+                    "memberCount" to nextMembers.size.toLong(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun toggleFollowUser(
+        follower: UserProfile,
+        targetUid: String,
+        targetName: String,
+        targetHandle: String
+    ): Result<Boolean> {
+        val uid = requireUserId()
+        require(targetUid.isNotBlank() && targetUid != uid) { "معرّف المستخدم غير صالح" }
+        val edgeId = "${uid}_${targetUid}"
+        val path = "social_follows/$edgeId"
+        return try {
+            val docRef = db.collection("social_follows").document(edgeId)
+            val snap = docRef.get().await()
+            if (snap.exists()) {
+                docRef.delete().await()
+                Result.success(false)
+            } else {
+                val payload = mapOf(
+                    "followerUid" to uid,
+                    "targetUid" to targetUid,
+                    "followerName" to follower.displayName.trim().take(80).ifEmpty { "أنا" },
+                    "targetName" to targetName.trim().take(80).ifEmpty { "مستخدم" },
+                    "targetHandle" to targetHandle.trim().take(40),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+                Result.success(true)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
     }

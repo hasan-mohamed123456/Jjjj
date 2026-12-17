@@ -25,7 +25,10 @@ data class WatsChatColors(
     val readTick: Color,
     val divider: Color,
     val topBarContainer: Color,
-    val onTopBar: Color
+    val onTopBar: Color,
+    val glassSurface: Color,
+    val glassBorder: Color,
+    val urgentAccent: Color
 )
 
 val LocalWatsChatColors = staticCompositionLocalOf {
@@ -35,29 +38,32 @@ val LocalWatsChatColors = staticCompositionLocalOf {
         incomingBubble = LightIncomingBubble,
         onBubble = LightOnSurface,
         bubbleTimestamp = LightOnSurfaceMuted,
-        unreadBadge = EmeraldLightAccent,
+        unreadBadge = AuraIndigoPrimary,
         onUnreadBadge = Color.White,
-        readTick = ReadTickBlue,
+        readTick = ReadTickCyan,
         divider = LightDivider,
-        topBarContainer = LightBackground,
-        onTopBar = EmeraldPrimary
+        topBarContainer = LightSurface,
+        onTopBar = AuraIndigoPrimary,
+        glassSurface = Color(0xFFFFFFFF).copy(alpha = 0.94f),
+        glassBorder = LightDivider,
+        urgentAccent = UrgentCoral
     )
 }
 
 private val LightColorScheme = lightColorScheme(
-    primary = EmeraldPrimary,
+    primary = AuraIndigoPrimary,
     onPrimary = Color.White,
-    primaryContainer = TealSoftContainer,
-    onPrimaryContainer = TealDeep,
-    secondary = EmeraldVibrant,
+    primaryContainer = AuraLavenderContainerLight,
+    onPrimaryContainer = AuraDeepViolet,
+    secondary = AuraCyanSecondary,
     onSecondary = Color.White,
-    secondaryContainer = MintContainerLight,
+    secondaryContainer = AuraAquaContainerLight,
     onSecondaryContainer = LightOnSurface,
-    tertiary = EmeraldLightAccent,
+    tertiary = AuraRoseTertiary,
     onTertiary = Color.White,
     background = LightBackground,
     onBackground = LightOnSurface,
-    surface = LightBackground,
+    surface = LightSurface,
     onSurface = LightOnSurface,
     surfaceVariant = LightSurfaceVariant,
     onSurfaceVariant = LightOnSurfaceMuted,
@@ -67,16 +73,16 @@ private val LightColorScheme = lightColorScheme(
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = EmeraldDarkPrimary,
-    onPrimary = Color(0xFF002119),
-    primaryContainer = MintContainerDark,
-    onPrimaryContainer = Color(0xFFD9FDD3),
-    secondary = EmeraldLightAccent,
-    onSecondary = Color(0xFF002119),
-    secondaryContainer = TealDarkSurfaceContainer,
+    primary = AuraIndigoDarkPrimary,
+    onPrimary = Color(0xFF051332),
+    primaryContainer = AuraIndigoContainerDark,
+    onPrimaryContainer = Color(0xFFDBEAFE),
+    secondary = AuraNeonAqua,
+    onSecondary = Color(0xFF03192E),
+    secondaryContainer = AuraSlateContainerDark,
     onSecondaryContainer = DarkOnSurface,
-    tertiary = ReadTickBlue,
-    onTertiary = DarkBackground,
+    tertiary = Color(0xFF60A5FA),
+    onTertiary = Color(0xFF051332),
     background = DarkBackground,
     onBackground = DarkOnSurface,
     surface = DarkSurface,
@@ -89,11 +95,11 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 private val AppShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(26.dp),
+    extraLarge = RoundedCornerShape(32.dp)
 )
 
 @Composable
@@ -109,12 +115,15 @@ fun WatsChatTheme(
             incomingBubble = DarkIncomingBubble,
             onBubble = DarkOnSurface,
             bubbleTimestamp = DarkOnSurfaceMuted,
-            unreadBadge = EmeraldVibrant,
-            onUnreadBadge = Color(0xFF002119),
-            readTick = ReadTickBlue,
+            unreadBadge = AuraNeonAqua,
+            onUnreadBadge = Color(0xFF03192E),
+            readTick = ReadTickCyan,
             divider = DarkDivider,
             topBarContainer = DarkSurface,
-            onTopBar = DarkOnSurface
+            onTopBar = DarkOnSurface,
+            glassSurface = DarkSurface.copy(alpha = 0.94f),
+            glassBorder = Color(0xFF1E3663),
+            urgentAccent = UrgentCoral
         )
     } else {
         WatsChatColors(
@@ -123,12 +132,15 @@ fun WatsChatTheme(
             incomingBubble = LightIncomingBubble,
             onBubble = LightOnSurface,
             bubbleTimestamp = LightOnSurfaceMuted,
-            unreadBadge = EmeraldLightAccent,
+            unreadBadge = AuraIndigoPrimary,
             onUnreadBadge = Color.White,
-            readTick = ReadTickBlue,
+            readTick = AuraIndigoPrimary,
             divider = LightDivider,
-            topBarContainer = LightBackground,
-            onTopBar = EmeraldPrimary
+            topBarContainer = LightSurface,
+            onTopBar = AuraIndigoPrimary,
+            glassSurface = Color.White.copy(alpha = 0.95f),
+            glassBorder = LightDivider,
+            urgentAccent = UrgentCoral
         )
     }
 
