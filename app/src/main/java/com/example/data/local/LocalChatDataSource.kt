@@ -85,7 +85,7 @@ class LocalChatDataSource(
             memberUids = listOf(profile.uid),
             memberNames = mapOf(profile.uid to profile.displayName.ifBlank { "أنا" }),
             createdBy = profile.uid,
-            lastMessageText = "اتصل بخادم WebSocket أو جرّب جميع ميزات واتساب وتيليجرام هنا",
+            lastMessageText = "اتصل بخادم WebSocket أو جرّب جميع ميزات مدار الذكية هنا",
             lastMessageSenderId = profile.uid,
             lastMessageType = "system",
             lastMessageAt = now,

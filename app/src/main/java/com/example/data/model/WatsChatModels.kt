@@ -21,7 +21,7 @@ enum class ThemeMode(val labelAr: String) {
 
 enum class ChatWallpaperPreset(val labelAr: String, val lightColorHex: Long, val darkColorHex: Long) {
     CLASSIC("أزرق ليلي وأبيض ناصع", 0xFFFFFFFFL, 0xFF060D1EL),
-    TELEGRAM_BLUE("تيليجرام الأزرق", 0xFFE3F2FDL, 0xFF0E1621L),
+    AZURE_GLASS("زجاجي أزرق سطحي", 0xFFEFF6FFL, 0xFF0A1936L),
     EMERALD_MINT("نعناع زمردي", 0xFFE6F4EAL, 0xFF091B16L),
     WARM_SAND("رملي دافئ", 0xFFF7EFE5L, 0xFF1A1612L),
     MIDNIGHT_SLATE("داكن أنيق", 0xFFECEFF4L, 0xFF111827L)
@@ -225,7 +225,7 @@ data class StatusUpdate(
     val mediaBase64: String? = null,
     val videoUri: String? = null,
     val text: String = "",
-    val backgroundColorHex: String = "#008069",
+    val backgroundColorHex: String = "#1D4ED8",
     val viewerUids: List<String> = emptyList(),
     val seenBy: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,

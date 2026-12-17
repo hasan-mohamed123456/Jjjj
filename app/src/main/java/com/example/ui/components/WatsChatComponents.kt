@@ -200,7 +200,9 @@ fun ChatWallpaperBackground(
     } else {
         Color(if (dark) preset.darkColorHex else preset.lightColorHex)
     }
-    val patternColor = watsColors.onBubble.copy(alpha = 0.045f)
+    val primaryGlow = MaterialTheme.colorScheme.primary.copy(alpha = if (dark) 0.22f else 0.10f)
+    val secondaryGlow = MaterialTheme.colorScheme.secondary.copy(alpha = if (dark) 0.18f else 0.08f)
+    val glassStreak = if (dark) Color.White.copy(alpha = 0.035f) else Color(0xFF93C5FD).copy(alpha = 0.12f)
 
     Box(
         modifier = modifier
@@ -208,35 +210,36 @@ fun ChatWallpaperBackground(
             .background(bgColor)
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val step = 96.dp.toPx()
-            val stroke = Stroke(width = 1.4.dp.toPx())
-            var y = 24.dp.toPx()
-            var row = 0
-            while (y < size.height + step) {
-                var x = if (row % 2 == 0) 24.dp.toPx() else 72.dp.toPx()
-                while (x < size.width + step) {
-                    drawCircle(
-                        color = patternColor,
-                        radius = 12.dp.toPx(),
-                        center = Offset(x, y),
-                        style = stroke
-                    )
-                    drawLine(
-                        color = patternColor,
-                        start = Offset(x + 28.dp.toPx(), y - 8.dp.toPx()),
-                        end = Offset(x + 42.dp.toPx(), y + 6.dp.toPx()),
-                        strokeWidth = 1.4.dp.toPx()
-                    )
-                    drawCircle(
-                        color = patternColor,
-                        radius = 3.dp.toPx(),
-                        center = Offset(x + 18.dp.toPx(), y + 26.dp.toPx())
-                    )
-                    x += step
-                }
-                y += step * 0.85f
-                row++
-            }
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(primaryGlow, Color.Transparent),
+                    center = Offset(size.width * 0.85f, size.height * 0.14f),
+                    radius = size.maxDimension * 0.52f
+                ),
+                center = Offset(size.width * 0.85f, size.height * 0.14f),
+                radius = size.maxDimension * 0.52f
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(secondaryGlow, Color.Transparent),
+                    center = Offset(size.width * 0.12f, size.height * 0.78f),
+                    radius = size.maxDimension * 0.48f
+                ),
+                center = Offset(size.width * 0.12f, size.height * 0.78f),
+                radius = size.maxDimension * 0.48f
+            )
+            drawLine(
+                color = glassStreak,
+                start = Offset(-size.width * 0.1f, size.height * 0.25f),
+                end = Offset(size.width * 1.1f, size.height * 0.05f),
+                strokeWidth = 64.dp.toPx()
+            )
+            drawLine(
+                color = glassStreak,
+                start = Offset(-size.width * 0.1f, size.height * 0.68f),
+                end = Offset(size.width * 1.1f, size.height * 0.46f),
+                strokeWidth = 42.dp.toPx()
+            )
         }
         content()
     }

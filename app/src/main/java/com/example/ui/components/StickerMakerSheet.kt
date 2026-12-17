@@ -70,12 +70,12 @@ import com.example.data.model.CustomSticker
 import kotlinx.coroutines.launch
 
 private val StickerPaletteColors = listOf(
-    "#008069",
+    "#1D4ED8",
     "#0284C7",
     "#7C3AED",
     "#DB2777",
     "#EA580C",
-    "#111B21"
+    "#0B162C"
 )
 
 private val StickerEmojiChoices = listOf(
@@ -83,12 +83,12 @@ private val StickerEmojiChoices = listOf(
 )
 
 private val BuiltInArabicStickers = listOf(
-    Triple("🥳", "أهلاً بك!", "#008069"),
+    Triple("🥳", "أهلاً بك!", "#1D4ED8"),
     Triple("👏", "عاشت ايدك", "#0284C7"),
     Triple("😂", "ضحكتني!", "#EA580C"),
     Triple("❤️", "شكراً لك", "#DB2777"),
     Triple("👍", "تمام التمام", "#7C3AED"),
-    Triple("🚀", "على الطريق", "#111B21")
+    Triple("🚀", "على الطريق", "#0B162C")
 )
 
 private val ExtendedEmojis = listOf(
@@ -517,5 +517,5 @@ fun StickerMakerSheet(
 private fun parseStickerHex(hex: String): Color = try {
     Color(android.graphics.Color.parseColor(hex))
 } catch (_: Exception) {
-    Color(0xFF008069)
+    Color(0xFF1D4ED8)
 }

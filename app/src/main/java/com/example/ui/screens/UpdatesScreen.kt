@@ -93,6 +93,10 @@ import com.example.data.model.Contact
 import com.example.data.model.StatusUpdate
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import com.example.ui.components.LiquidGlassLikeAndCommentBar
+import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.compressUriToBase64
 import com.example.ui.components.decodeBase64ToBitmap
@@ -103,12 +107,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val StatusColorPalette = listOf(
-    "#008069",
     "#1D4ED8",
+    "#0284C7",
     "#7C3AED",
     "#BE185D",
     "#B45309",
-    "#1F2937"
+    "#0B162C"
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -144,28 +148,39 @@ fun UpdatesScreen(
 ) {
     val watsColors = LocalWatsChatColors.current
     var viewingStatus by remember { mutableStateOf<StatusUpdate?>(null) }
+    var likedStatusIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var statusCommentsMap by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
+    var commentingStatus by remember { mutableStateOf<StatusUpdate?>(null) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = {
+        LiquidGlassSurface(
+            shape = RoundedCornerShape(24.dp),
+            elevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 Text(
                     text = stringResource(R.string.tab_updates),
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = watsColors.onTopBar
                 )
-            },
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = watsColors.topBarContainer),
-            actions = {
                 IconButton(
                     onClick = onOpenComposer,
                     modifier = Modifier.testTag("updates_add_status_button")
                 ) {
-                    Icon(Icons.Filled.Edit, contentDescription = "إضافة حالة")
+                    Icon(Icons.Filled.Edit, contentDescription = "إضافة لحظة")
                 }
             }
-        )
-
-        HorizontalDivider(color = watsColors.divider, thickness = 0.7.dp)
+        }
 
         when (statusesState) {
             is UiState.Loading -> {
@@ -279,9 +294,18 @@ fun UpdatesScreen(
 
                     if (myStatuses.size > 1) {
                         items(myStatuses, key = { "mine_${it.id}" }) { status ->
+                            val isLiked = status.id in likedStatusIds
+                            val comments = statusCommentsMap[status.id].orEmpty()
                             StatusRowItem(
                                 status = status,
                                 isUnseen = false,
+                                isLiked = isLiked,
+                                likeCount = if (isLiked) 1 else 0,
+                                commentCount = comments.size,
+                                onToggleLike = {
+                                    likedStatusIds = if (isLiked) likedStatusIds - status.id else likedStatusIds + status.id
+                                },
+                                onOpenComment = { commentingStatus = status },
                                 onClick = { viewingStatus = status }
                             )
                         }
@@ -297,9 +321,18 @@ fun UpdatesScreen(
                             )
                         }
                         items(unseenStatuses, key = { it.id }) { status ->
+                            val isLiked = status.id in likedStatusIds
+                            val comments = statusCommentsMap[status.id].orEmpty()
                             StatusRowItem(
                                 status = status,
                                 isUnseen = true,
+                                isLiked = isLiked,
+                                likeCount = if (isLiked) 1 else 0,
+                                commentCount = comments.size,
+                                onToggleLike = {
+                                    likedStatusIds = if (isLiked) likedStatusIds - status.id else likedStatusIds + status.id
+                                },
+                                onOpenComment = { commentingStatus = status },
                                 onClick = {
                                     onMarkSeen(status)
                                     viewingStatus = status
@@ -318,9 +351,18 @@ fun UpdatesScreen(
                             )
                         }
                         items(seenStatuses, key = { it.id }) { status ->
+                            val isLiked = status.id in likedStatusIds
+                            val comments = statusCommentsMap[status.id].orEmpty()
                             StatusRowItem(
                                 status = status,
                                 isUnseen = false,
+                                isLiked = isLiked,
+                                likeCount = if (isLiked) 1 else 0,
+                                commentCount = comments.size,
+                                onToggleLike = {
+                                    likedStatusIds = if (isLiked) likedStatusIds - status.id else likedStatusIds + status.id
+                                },
+                                onOpenComment = { commentingStatus = status },
                                 onClick = { viewingStatus = status }
                             )
                         }
@@ -424,15 +466,23 @@ fun UpdatesScreen(
     }
 
     viewingStatus?.let { status ->
+        val isLiked = status.id in likedStatusIds
         StatusViewerDialog(
             status = status,
             isMine = status.userId == currentUserId,
+            isLiked = isLiked,
+            onToggleLike = {
+                likedStatusIds = if (isLiked) likedStatusIds - status.id else likedStatusIds + status.id
+            },
             onDismiss = { viewingStatus = null },
             onDelete = {
                 onDeleteStatus(status.id)
                 viewingStatus = null
             },
             onSendReply = { replyText ->
+                statusCommentsMap = statusCommentsMap + (
+                    status.id to (statusCommentsMap[status.id].orEmpty() + replyText)
+                )
                 val p = userProfile
                 if (p != null) {
                     onReplyToStatus(p, status, replyText)
@@ -441,44 +491,156 @@ fun UpdatesScreen(
             }
         )
     }
+
+    commentingStatus?.let { target ->
+        var commentDraft by remember(target.id) { mutableStateOf("") }
+        val comments = statusCommentsMap[target.id].orEmpty()
+        ModalBottomSheet(onDismissRequest = { commentingStatus = null }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "التعليقات على لحظة ${target.authorName}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                if (comments.isEmpty()) {
+                    Text(
+                        text = "لا توجد تعليقات بعد. كن أول من يعلق!",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    comments.forEach { comment ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = comment,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = commentDraft,
+                        onValueChange = { commentDraft = it },
+                        placeholder = { Text("اكتب تعليقك...") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(22.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("moment_comment_input")
+                    )
+                    Surface(
+                        onClick = {
+                            val trimmed = commentDraft.trim()
+                            if (trimmed.isNotEmpty()) {
+                                statusCommentsMap = statusCommentsMap + (
+                                    target.id to (statusCommentsMap[target.id].orEmpty() + trimmed)
+                                )
+                                val p = userProfile
+                                if (p != null && target.userId != currentUserId) {
+                                    onReplyToStatus(p, target, trimmed)
+                                }
+                                commentDraft = ""
+                            }
+                        },
+                        enabled = commentDraft.isNotBlank(),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("moment_comment_send")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "إرسال التعليق", tint = Color.White)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
 private fun StatusRowItem(
     status: StatusUpdate,
     isUnseen: Boolean,
+    isLiked: Boolean = false,
+    likeCount: Int = 0,
+    commentCount: Int = 0,
+    onToggleLike: () -> Unit = {},
+    onOpenComment: () -> Unit = {},
     onClick: () -> Unit
 ) {
-    Row(
+    LiquidGlassSurface(
+        shape = RoundedCornerShape(22.dp),
+        selected = isUnseen,
+        elevation = if (isUnseen) 6.dp else 3.dp,
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 5.dp)
+            .clip(RoundedCornerShape(22.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        UserAvatar(
-            name = status.authorName,
-            photoUrl = status.authorPhotoUrl,
-            hasUnseenStatus = isUnseen,
-            size = 52.dp
-        )
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = status.authorName,
-                style = MaterialTheme.typography.titleMedium
-            )
-            val prefix = when (status.mediaType) {
-                "video" -> "🎬 فيديو • "
-                "image" -> "📷 صورة • "
-                else -> ""
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                UserAvatar(
+                    name = status.authorName,
+                    photoUrl = status.authorPhotoUrl,
+                    hasUnseenStatus = isUnseen,
+                    size = 50.dp
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = status.authorName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    val prefix = when (status.mediaType) {
+                        "video" -> "🎬 فيديو • "
+                        "image" -> "📷 صورة • "
+                        else -> ""
+                    }
+                    Text(
+                        text = "${formatChatTimestamp(status.createdAt)} • $prefix${status.text}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
-            Text(
-                text = "${formatChatTimestamp(status.createdAt)} • $prefix${status.text}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+            Spacer(modifier = Modifier.height(6.dp))
+            LiquidGlassLikeAndCommentBar(
+                isLiked = isLiked,
+                likeCount = likeCount,
+                commentCount = commentCount,
+                onToggleLike = onToggleLike,
+                onOpenComments = onOpenComment,
+                likeTestTag = "moment_like_btn_${status.id}",
+                commentTestTag = "moment_comment_btn_${status.id}"
             )
         }
     }
@@ -742,6 +904,8 @@ private fun StatusComposerSheet(
 private fun StatusViewerDialog(
     status: StatusUpdate,
     isMine: Boolean,
+    isLiked: Boolean = false,
+    onToggleLike: () -> Unit = {},
     onDismiss: () -> Unit,
     onDelete: () -> Unit,
     onSendReply: (String) -> Unit
@@ -953,6 +1117,22 @@ private fun StatusViewerDialog(
                                 .testTag("status_reply_input")
                         )
                         Surface(
+                            onClick = onToggleLike,
+                            shape = CircleShape,
+                            color = if (isLiked) Color(0xFFFF3B6B) else Color.White.copy(alpha = 0.22f),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("status_viewer_like_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = "إعجاب باللحظة",
+                                    tint = Color.White
+                                )
+                            }
+                        }
+                        Surface(
                             onClick = { if (replyText.isNotBlank()) onSendReply(replyText) },
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.secondary,
@@ -963,7 +1143,7 @@ private fun StatusViewerDialog(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = "إرسال الرد",
+                                    contentDescription = "إرسال التعليق",
                                     tint = Color.White
                                 )
                             }
@@ -998,6 +1178,6 @@ private fun parseHexColor(hex: String): Color {
     return try {
         Color(android.graphics.Color.parseColor(hex))
     } catch (_: Exception) {
-        Color(0xFF008069)
+        Color(0xFF1D4ED8)
     }
 }

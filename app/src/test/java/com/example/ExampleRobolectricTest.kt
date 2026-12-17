@@ -16,6 +16,9 @@ import com.example.data.model.StatusUpdate
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.ui.screens.ContactsScreen
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Star
 import com.example.ui.theme.WatsChatTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -1109,5 +1112,145 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("lounge_invite_community_button").performClick()
         assertTrue(!invitedTopic.isNullOrBlank())
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp")
+    fun `chat messages show 1-tap like toggle and open comments sheet to post reply`() {
+        val now = com.google.firebase.Timestamp.now()
+        val chat = com.example.data.model.ChatThread(
+            id = "dm_glass",
+            chatType = "direct",
+            memberUids = listOf("u_me", "u_1"),
+            memberNames = mapOf("u_me" to "حسن", "u_1" to "أحمد")
+        )
+        val msgs = androidx.compose.runtime.mutableStateOf(
+            listOf(
+                com.example.data.model.ChatMessage(
+                    id = "m_1",
+                    chatId = chat.id,
+                    senderId = "u_1",
+                    senderName = "أحمد",
+                    text = "تصميم الزجاج السائل رائع!",
+                    createdAt = now
+                )
+            )
+        )
+        var toggledEmoji = ""
+        var postedComment = ""
+
+        composeRule.setContent {
+            WatsChatTheme(darkTheme = true) {
+                com.example.ui.screens.ChatDetailContent(
+                    currentUserId = "u_me",
+                    userProfile = UserProfile(uid = "u_me", displayName = "حسن", handle = "hasan_1"),
+                    chatState = UiState.Success(chat),
+                    messagesState = UiState.Success(msgs.value),
+                    replyingTo = null,
+                    isSendingImage = false,
+                    readReceiptsEnabled = true,
+                    enterToSend = false,
+                    onBack = {},
+                    onStartCall = { _, _, _ -> },
+                    onMarkRead = { _, _ -> },
+                    onSendText = { _, _ -> },
+                    onPickImage = {},
+                    onSetReplyTarget = {},
+                    onToggleReaction = { target, emoji ->
+                        toggledEmoji = emoji
+                        val updatedReactions = target.reactions.toMutableMap()
+                        if (updatedReactions["u_me"] == emoji) {
+                            updatedReactions.remove("u_me")
+                        } else {
+                            updatedReactions["u_me"] = emoji
+                        }
+                        msgs.value = msgs.value.map {
+                            if (it.id == target.id) it.copy(reactions = updatedReactions) else it
+                        }
+                    },
+                    onToggleStar = {},
+                    onDeleteForEveryone = {},
+                    onSendSubThreadMessage = { _, parentId, text ->
+                        postedComment = text
+                        msgs.value = msgs.value + com.example.data.model.ChatMessage(
+                            id = "sub_1",
+                            chatId = chat.id,
+                            senderId = "u_me",
+                            senderName = "حسن",
+                            text = text,
+                            parentThreadId = parentId,
+                            createdAt = now
+                        )
+                    }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("msg_like_btn_m_1").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals("❤️", toggledEmoji)
+        composeRule.onNodeWithText("1").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("msg_comment_btn_m_1").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("subchat_composer_input").performTextInput("أتفق معك تماماً!")
+        composeRule.onNodeWithTag("subchat_send_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals("أتفق معك تماماً!", postedComment)
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp")
+    fun `liquid glass floating dock and sub menu pills select cleanly`() {
+        var selectedRoute = "chats"
+        var selectedSub = 0
+        val items = listOf(
+            com.example.ui.components.LiquidDockItem(
+                id = "chats",
+                label = "الدردشات",
+                selectedIcon = androidx.compose.material.icons.Icons.Filled.Home,
+                unselectedIcon = androidx.compose.material.icons.Icons.Filled.Home,
+                testTag = "nav_chats",
+                badgeCount = 3
+            ),
+            com.example.ui.components.LiquidDockItem(
+                id = "community",
+                label = "المجتمع",
+                selectedIcon = androidx.compose.material.icons.Icons.Filled.Star,
+                unselectedIcon = androidx.compose.material.icons.Icons.Filled.Star,
+                testTag = "nav_community"
+            )
+        )
+
+        composeRule.setContent {
+            WatsChatTheme(darkTheme = true) {
+                androidx.compose.foundation.layout.Column {
+                    com.example.ui.components.LiquidGlassSubMenuPill(
+                        label = "الكل",
+                        selected = selectedSub == 0,
+                        onClick = { selectedSub = 0 },
+                        testTag = "sub_all"
+                    )
+                    com.example.ui.components.LiquidGlassSubMenuPill(
+                        label = "المجموعات",
+                        selected = selectedSub == 1,
+                        onClick = { selectedSub = 1 },
+                        testTag = "sub_groups"
+                    )
+                    com.example.ui.components.LiquidGlassFloatingDock(
+                        items = items,
+                        selectedId = selectedRoute,
+                        onSelect = { selectedRoute = it }
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sub_groups").performClick()
+        composeRule.onNodeWithTag("nav_community").performClick()
+        assertEquals(1, selectedSub)
+        assertEquals("community", selectedRoute)
     }
 }

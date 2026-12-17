@@ -28,7 +28,11 @@ data class WatsChatColors(
     val onTopBar: Color,
     val glassSurface: Color,
     val glassBorder: Color,
-    val urgentAccent: Color
+    val urgentAccent: Color,
+    val glassHighlight: Color = Color.White.copy(alpha = 0.72f),
+    val glassGradientStart: Color = Color.White.copy(alpha = 0.88f),
+    val glassGradientEnd: Color = Color(0xFFEAF2FF).copy(alpha = 0.72f),
+    val glassGlow: Color = Color(0xFF38BDF8).copy(alpha = 0.20f)
 )
 
 val LocalWatsChatColors = staticCompositionLocalOf {
@@ -44,9 +48,13 @@ val LocalWatsChatColors = staticCompositionLocalOf {
         divider = LightDivider,
         topBarContainer = LightSurface,
         onTopBar = AuraIndigoPrimary,
-        glassSurface = Color(0xFFFFFFFF).copy(alpha = 0.94f),
-        glassBorder = LightDivider,
-        urgentAccent = UrgentCoral
+        glassSurface = Color(0xFFFFFFFF).copy(alpha = 0.84f),
+        glassBorder = Color(0xFFD6E4FF),
+        urgentAccent = UrgentCoral,
+        glassHighlight = Color.White.copy(alpha = 0.92f),
+        glassGradientStart = Color.White.copy(alpha = 0.90f),
+        glassGradientEnd = Color(0xFFE8F1FF).copy(alpha = 0.76f),
+        glassGlow = Color(0xFF1D4ED8).copy(alpha = 0.14f)
     )
 }
 
@@ -119,11 +127,15 @@ fun WatsChatTheme(
             onUnreadBadge = Color(0xFF03192E),
             readTick = ReadTickCyan,
             divider = DarkDivider,
-            topBarContainer = DarkSurface,
+            topBarContainer = DarkSurface.copy(alpha = 0.82f),
             onTopBar = DarkOnSurface,
-            glassSurface = DarkSurface.copy(alpha = 0.94f),
-            glassBorder = Color(0xFF1E3663),
-            urgentAccent = UrgentCoral
+            glassSurface = Color(0xFF0F2145).copy(alpha = 0.72f),
+            glassBorder = Color(0xFF38BDF8).copy(alpha = 0.28f),
+            urgentAccent = UrgentCoral,
+            glassHighlight = Color.White.copy(alpha = 0.24f),
+            glassGradientStart = Color(0xFF173164).copy(alpha = 0.78f),
+            glassGradientEnd = Color(0xFF0A1733).copy(alpha = 0.68f),
+            glassGlow = Color(0xFF38BDF8).copy(alpha = 0.28f)
         )
     } else {
         WatsChatColors(
@@ -136,11 +148,15 @@ fun WatsChatTheme(
             onUnreadBadge = Color.White,
             readTick = AuraIndigoPrimary,
             divider = LightDivider,
-            topBarContainer = LightSurface,
+            topBarContainer = Color.White.copy(alpha = 0.86f),
             onTopBar = AuraIndigoPrimary,
-            glassSurface = Color.White.copy(alpha = 0.95f),
-            glassBorder = LightDivider,
-            urgentAccent = UrgentCoral
+            glassSurface = Color.White.copy(alpha = 0.82f),
+            glassBorder = Color(0xFFBFDBFE).copy(alpha = 0.85f),
+            urgentAccent = UrgentCoral,
+            glassHighlight = Color.White.copy(alpha = 0.96f),
+            glassGradientStart = Color.White.copy(alpha = 0.92f),
+            glassGradientEnd = Color(0xFFEAF2FF).copy(alpha = 0.74f),
+            glassGlow = Color(0xFF1D4ED8).copy(alpha = 0.14f)
         )
     }
 

@@ -499,7 +499,7 @@ fun SubChatBottomSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Forum, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("محادثة داخل محادثة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("التعليقات على الرسالة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
@@ -519,7 +519,7 @@ fun SubChatBottomSheet(
                 if (subMessages.isEmpty()) {
                     item {
                         Text(
-                            text = "ابدأ نقاشاً فرعياً حول هذه الرسالة دون تشتيت المحادثة الرئيسية.",
+                            text = "أضف أول تعليق على هذه الرسالة ليراه الجميع في هذا النقاش.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(12.dp)
@@ -545,7 +545,7 @@ fun SubChatBottomSheet(
                 OutlinedTextField(
                     value = draft,
                     onValueChange = { draft = it },
-                    placeholder = { Text("رد داخل المحادثة الفرعية...") },
+                    placeholder = { Text("اكتب تعليقاً...") },
                     singleLine = true,
                     shape = RoundedCornerShape(22.dp),
                     modifier = Modifier.weight(1f).testTag("subchat_composer_input")

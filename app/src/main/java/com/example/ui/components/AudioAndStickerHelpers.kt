@@ -198,7 +198,7 @@ suspend fun decodeUriToBitmap(context: Context, uri: Uri, maxDim: Int = 360): Bi
 suspend fun renderStickerToBase64(
     photoBitmap: Bitmap? = null,
     shapeIndex: Int = 0,
-    bgColorHex: String = "#008069",
+    bgColorHex: String = "#1D4ED8",
     emoji: String = "😂",
     caption: String = ""
 ): String? = withContext(Dispatchers.IO) {
@@ -209,7 +209,7 @@ suspend fun renderStickerToBase64(
         val parsedBg = try {
             android.graphics.Color.parseColor(bgColorHex)
         } catch (_: Exception) {
-            android.graphics.Color.parseColor("#008069")
+            android.graphics.Color.parseColor("#1D4ED8")
         }
 
         val shapePath = Path().apply {

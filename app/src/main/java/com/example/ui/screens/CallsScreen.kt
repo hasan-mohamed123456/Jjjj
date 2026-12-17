@@ -385,7 +385,7 @@ fun ActiveCallDialog(
                         Icon(
                             imageVector = Icons.Filled.Lock,
                             contentDescription = null,
-                            tint = Color(0xFF25D366),
+                            tint = Color(0xFF38BDF8),
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
@@ -407,7 +407,7 @@ fun ActiveCallDialog(
                     Text(
                         text = if (!isConnected) "جارٍ الاتصال..." else "متصل • ${formatDuration(elapsedSeconds)}",
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color(0xFF25D366)
+                        color = Color(0xFF38BDF8)
                     )
 
                     if (call.callType != "video" && !muted) {
@@ -424,7 +424,7 @@ fun ActiveCallDialog(
                                         .width(5.dp)
                                         .height(h.dp)
                                         .clip(RoundedCornerShape(3.dp))
-                                        .background(Color(0xFF25D366).copy(alpha = 0.85f))
+                                        .background(Color(0xFF38BDF8).copy(alpha = 0.85f))
                                 )
                             }
                         }

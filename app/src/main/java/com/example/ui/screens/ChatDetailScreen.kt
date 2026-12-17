@@ -148,6 +148,10 @@ import com.example.ui.components.RichMessageBody
 import com.example.ui.components.SequenceComposerDialog
 import com.example.ui.components.SmartFeaturePickerSheet
 import com.example.ui.components.SpecialFlaggedComposerDialog
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.graphics.Brush
+import com.example.ui.components.LiquidGlassLikeAndCommentBar
+import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.StickerMakerSheet
 import com.example.ui.components.SubChatBottomSheet
 import com.example.ui.components.SubChatThreadPill
@@ -568,107 +572,117 @@ fun ChatDetailContent(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("chat_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "رجوع"
-                        )
-                    }
-                },
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clickable(enabled = currentChat != null) { showChatInfoSheet = true }
-                            .testTag("chat_header_info_button")
-                    ) {
-                        UserAvatar(
-                            name = chatTitle,
-                            photoUrl = currentChat?.resolvePhotoUrl(currentUserId),
-                            isGroup = currentChat?.chatType == "group",
-                            isChannel = currentChat?.chatType == "channel",
-                            isSelf = currentChat?.chatType == "self",
-                            isSecret = currentChat?.chatType == "secret",
-                            size = 38.dp
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = chatTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = chatSubtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (!typingIndicator.isNullOrBlank() || webSocketStatus.status == WebSocketStatus.CONNECTED) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(bottomStart = 26.dp, bottomEnd = 26.dp),
+                elevation = 8.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+            ) {
+                TopAppBar(
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("chat_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "رجوع"
                             )
                         }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = watsColors.topBarContainer
-                ),
-                actions = {
-                    IconButton(
-                        onClick = { showWebSocketDialog = true },
-                        modifier = Modifier.testTag("websocket_status_button")
-                    ) {
-                        val tint = when (webSocketStatus.status) {
-                            WebSocketStatus.CONNECTED -> watsColors.unreadBadge
-                            WebSocketStatus.ERROR -> MaterialTheme.colorScheme.error
-                            WebSocketStatus.CONNECTING, WebSocketStatus.RECONNECTING -> MaterialTheme.colorScheme.primary
-                            WebSocketStatus.DISCONNECTED -> MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                        Icon(
-                            imageVector = Icons.Filled.Hub,
-                            contentDescription = "حالة WebSocket: ${webSocketStatus.status.labelAr}",
-                            tint = tint
-                        )
-                    }
-                    if ((currentChat?.chatType == "direct" || currentChat?.chatType == "secret") && otherUid != null) {
-                        IconButton(
-                            onClick = { onStartCall(otherUid, chatTitle, "video") },
-                            modifier = Modifier.testTag("chat_video_call_button")
+                    },
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clickable(enabled = currentChat != null) { showChatInfoSheet = true }
+                                .testTag("chat_header_info_button")
                         ) {
-                            Icon(Icons.Filled.Videocam, contentDescription = "مكالمة فيديو")
+                            UserAvatar(
+                                name = chatTitle,
+                                photoUrl = currentChat?.resolvePhotoUrl(currentUserId),
+                                isGroup = currentChat?.chatType == "group",
+                                isChannel = currentChat?.chatType == "channel",
+                                isSelf = currentChat?.chatType == "self",
+                                isSecret = currentChat?.chatType == "secret",
+                                size = 38.dp
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = chatTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = chatSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (!typingIndicator.isNullOrBlank() || webSocketStatus.status == WebSocketStatus.CONNECTED) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent
+                    ),
+                    actions = {
+                        IconButton(
+                            onClick = { showWebSocketDialog = true },
+                            modifier = Modifier.testTag("websocket_status_button")
+                        ) {
+                            val tint = when (webSocketStatus.status) {
+                                WebSocketStatus.CONNECTED -> watsColors.unreadBadge
+                                WebSocketStatus.ERROR -> MaterialTheme.colorScheme.error
+                                WebSocketStatus.CONNECTING, WebSocketStatus.RECONNECTING -> MaterialTheme.colorScheme.primary
+                                WebSocketStatus.DISCONNECTED -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            Icon(
+                                imageVector = Icons.Filled.Hub,
+                                contentDescription = "حالة WebSocket: ${webSocketStatus.status.labelAr}",
+                                tint = tint
+                            )
+                        }
+                        if ((currentChat?.chatType == "direct" || currentChat?.chatType == "secret") && otherUid != null) {
+                            IconButton(
+                                onClick = { onStartCall(otherUid, chatTitle, "video") },
+                                modifier = Modifier.testTag("chat_video_call_button")
+                            ) {
+                                Icon(Icons.Filled.Videocam, contentDescription = "مكالمة فيديو")
+                            }
+                            IconButton(
+                                onClick = { onStartCall(otherUid, chatTitle, "voice") },
+                                modifier = Modifier.testTag("chat_voice_call_button")
+                            ) {
+                                Icon(Icons.Filled.Call, contentDescription = "مكالمة صوتية")
+                            }
                         }
                         IconButton(
-                            onClick = { onStartCall(otherUid, chatTitle, "voice") },
-                            modifier = Modifier.testTag("chat_voice_call_button")
+                            onClick = {
+                                searchOpen = !searchOpen
+                                if (!searchOpen) searchQuery = ""
+                            },
+                            modifier = Modifier.testTag("chat_search_button")
                         ) {
-                            Icon(Icons.Filled.Call, contentDescription = "مكالمة صوتية")
+                            Icon(
+                                if (searchOpen) Icons.Filled.Close else Icons.Filled.Search,
+                                contentDescription = "بحث في المحادثة"
+                            )
                         }
                     }
-                    IconButton(
-                        onClick = {
-                            searchOpen = !searchOpen
-                            if (!searchOpen) searchQuery = ""
-                        },
-                        modifier = Modifier.testTag("chat_search_button")
-                    ) {
-                        Icon(
-                            if (searchOpen) Icons.Filled.Close else Icons.Filled.Search,
-                            contentDescription = "بحث في المحادثة"
-                        )
-                    }
-                }
-            )
+                )
+            }
         }
     ) { innerPadding ->
         ChatWallpaperBackground(
@@ -930,7 +944,11 @@ fun ChatDetailContent(
                                             null
                                         }
                                         val subRepliesCount = subThreadByParent[msg.id]?.size ?: 0
-                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .animateItem()
+                                        ) {
                                             if (index == 0 || currentDayKey != previousDayKey) {
                                                 DayDividerChip(
                                                     label = formatMessageDayLabel(msg.createdAt)
@@ -945,6 +963,7 @@ fun ChatDetailContent(
                                                 isPlayingAudio = playingAudioId == msg.id,
                                                 audioProgress = if (playingAudioId == msg.id) playingAudioProgress else 0f,
                                                 subThreadCount = subRepliesCount,
+                                                onToggleLike = { onToggleReaction(msg, "❤️") },
                                                 onOpenSubThread = { activeSubThreadParent = msg },
                                                 onTogglePlayAudio = {
                                                     msg.audioBase64?.let { b64 ->
@@ -1694,6 +1713,7 @@ private fun MessageBubbleItem(
     isPlayingAudio: Boolean,
     audioProgress: Float,
     subThreadCount: Int = 0,
+    onToggleLike: () -> Unit = {},
     onOpenSubThread: () -> Unit = {},
     onTogglePlayAudio: () -> Unit,
     onVotePoll: (Int) -> Unit,
@@ -1709,15 +1729,15 @@ private fun MessageBubbleItem(
     val bubbleColor = if (isSticker) {
         Color.Transparent
     } else if (isMine) {
-        watsColors.outgoingBubble
+        watsColors.outgoingBubble.copy(alpha = 0.88f)
     } else {
-        watsColors.incomingBubble
+        watsColors.incomingBubble.copy(alpha = 0.86f)
     }
     val alignment = if (isMine) Alignment.End else Alignment.Start
     val bubbleShape = if (isMine) {
-        RoundedCornerShape(topStart = 20.dp, topEnd = 6.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
+        RoundedCornerShape(topStart = 22.dp, topEnd = 6.dp, bottomStart = 22.dp, bottomEnd = 22.dp)
     } else {
-        RoundedCornerShape(topStart = 6.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
+        RoundedCornerShape(topStart = 6.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 22.dp)
     }
     val isReadByOthers = message.readBy.any { it != currentUserId } || memberCount <= 1
     val isStarred = currentUserId in message.starredBy
@@ -1729,8 +1749,17 @@ private fun MessageBubbleItem(
         Surface(
             color = bubbleColor,
             shape = bubbleShape,
-            border = if (isSticker) null else BorderStroke(1.dp, watsColors.glassBorder),
-            shadowElevation = if (isSticker) 0.dp else 1.dp,
+            border = if (isSticker) {
+                null
+            } else {
+                BorderStroke(
+                    width = 1.dp,
+                    brush = Brush.linearGradient(
+                        listOf(watsColors.glassHighlight, watsColors.glassBorder)
+                    )
+                )
+            },
+            shadowElevation = if (isSticker) 0.dp else 4.dp,
             modifier = Modifier
                 .widthIn(max = 316.dp)
                 .combinedClickable(
@@ -1861,19 +1890,40 @@ private fun MessageBubbleItem(
             }
         }
 
-        if (message.reactions.isNotEmpty() && !message.deleted) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 2.dp,
-                modifier = Modifier.padding(top = 2.dp, start = 6.dp, end = 6.dp)
+        if (!message.deleted) {
+            val likeCount = message.reactions.values.count { it == "❤️" }
+            val isLiked = message.reactions[currentUserId] == "❤️"
+            val otherReactions = message.reactions.values.filter { it != "❤️" }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(top = 4.dp, start = 4.dp, end = 4.dp)
             ) {
-                Text(
-                    text = message.reactions.values.distinct().joinToString(" ") +
-                        if (message.reactions.size > 1) " ${message.reactions.size}" else "",
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                LiquidGlassLikeAndCommentBar(
+                    isLiked = isLiked,
+                    likeCount = likeCount,
+                    commentCount = subThreadCount,
+                    onToggleLike = onToggleLike,
+                    onOpenComments = onOpenSubThread,
+                    likeTestTag = "msg_like_btn_${message.id}",
+                    commentTestTag = "msg_comment_btn_${message.id}"
                 )
+                if (otherReactions.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = watsColors.glassSurface,
+                        border = BorderStroke(1.dp, watsColors.glassBorder),
+                        shadowElevation = 2.dp
+                    ) {
+                        Text(
+                            text = otherReactions.distinct().joinToString(" ") +
+                                if (otherReactions.size > 1) " ${otherReactions.size}" else "",
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -1884,20 +1934,19 @@ private fun DayDividerChip(label: String) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
+            .padding(vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
-        Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
-            shape = RoundedCornerShape(12.dp),
-            shadowElevation = 1.dp
+        LiquidGlassSurface(
+            shape = RoundedCornerShape(16.dp),
+            elevation = 3.dp
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
             )
         }
     }

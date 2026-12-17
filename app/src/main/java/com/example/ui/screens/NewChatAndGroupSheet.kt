@@ -174,7 +174,7 @@ fun NewChatSheet(
                                     fontWeight = FontWeight.SemiBold
                                 )
                             },
-                            supportingContent = { Text("مجموعة واتساب/تيليجرام مع استطلاعات وملفات") },
+                            supportingContent = { Text("مجموعة تفاعلية مع استطلاعات وملفات ونقاشات فرعية") },
                             leadingContent = {
                                 UserAvatar(name = "Group", isGroup = true, size = 42.dp)
                             },
@@ -185,7 +185,7 @@ fun NewChatSheet(
                         ListItem(
                             headlineContent = {
                                 Text(
-                                    text = "قناة بث جديدة (تيليجرام)",
+                                    text = "قناة بث جديدة",
                                     fontWeight = FontWeight.SemiBold
                                 )
                             },

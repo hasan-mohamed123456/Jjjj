@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,8 +44,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,8 +54,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,11 +69,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import androidx.compose.foundation.BorderStroke
 import com.example.data.model.ChatThread
 import com.example.data.model.SmartDndMode
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
+import com.example.ui.components.LiquidGlassSubMenuPill
+import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.MessageStatusTicks
 import com.example.ui.components.UnreadCountBadge
 import com.example.ui.components.UserAvatar
@@ -113,163 +111,174 @@ fun ChatsListScreen(
     val profile = (userProfileState as? UiState.Success)?.data
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = {
-                Text(
-                    text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = watsColors.onTopBar
-                )
-            },
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = watsColors.topBarContainer
-            ),
-            actions = {
-                IconButton(
-                    onClick = onOpenSmartDnd,
-                    modifier = Modifier.testTag("smart_dnd_toggle_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.NotificationsOff,
-                        contentDescription = "وضع عدم المقاطعة الذكي: ${smartDndMode.labelAr}",
-                        tint = if (smartDndMode == SmartDndMode.OFF) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.tertiary
-                        }
+        LiquidGlassSurface(
+            shape = RoundedCornerShape(24.dp),
+            elevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = watsColors.onTopBar
+                    )
+                    Text(
+                        text = "مساحة المراسلة الزجاجية",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                IconButton(
-                    onClick = {
-                        searchExpanded = !searchExpanded
-                        if (!searchExpanded) searchQuery = ""
-                    },
-                    modifier = Modifier.testTag("chats_search_toggle")
-                ) {
-                    Icon(
-                        imageVector = if (searchExpanded) Icons.Filled.Close else Icons.Filled.Search,
-                        contentDescription = "بحث"
-                    )
-                }
-                Box {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
-                        onClick = { showOverflowMenu = true },
-                        modifier = Modifier.testTag("chats_overflow_menu")
+                        onClick = onOpenSmartDnd,
+                        modifier = Modifier.testTag("smart_dnd_toggle_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.MoreVert,
-                            contentDescription = "المزيد"
+                            imageVector = Icons.Filled.NotificationsOff,
+                            contentDescription = "وضع عدم المقاطعة الذكي: ${smartDndMode.labelAr}",
+                            tint = if (smartDndMode == SmartDndMode.OFF) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.tertiary
+                            }
                         )
                     }
-                    DropdownMenu(
-                        expanded = showOverflowMenu,
-                        onDismissRequest = { showOverflowMenu = false }
+                    IconButton(
+                        onClick = {
+                            searchExpanded = !searchExpanded
+                            if (!searchExpanded) searchQuery = ""
+                        },
+                        modifier = Modifier.testTag("chats_search_toggle")
                     ) {
-                        DropdownMenuItem(
-                            text = { Text("مجموعة جديدة") },
-                            leadingIcon = { Icon(Icons.Filled.GroupAdd, contentDescription = null) },
-                            onClick = {
-                                showOverflowMenu = false
-                                onOpenNewGroupSheet()
-                            }
+                        Icon(
+                            imageVector = if (searchExpanded) Icons.Filled.Close else Icons.Filled.Search,
+                            contentDescription = "بحث"
                         )
-                        DropdownMenuItem(
-                            text = { Text("قناة جديدة (بث تيليجرام)") },
-                            leadingIcon = { Icon(Icons.Filled.Campaign, contentDescription = null) },
-                            onClick = {
-                                showOverflowMenu = false
-                                onOpenNewChannelSheet()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("محادثة سرية جديدة") },
-                            leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
-                            onClick = {
-                                showOverflowMenu = false
-                                onOpenNewSecretChatSheet()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("الرسائل المحفوظة (ملاحظاتي)") },
-                            leadingIcon = { Icon(Icons.Filled.Bookmark, contentDescription = null) },
-                            onClick = {
-                                showOverflowMenu = false
-                                onOpenSelfChat()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("إضافة جهة اتصال بالمعرّف") },
-                            leadingIcon = { Icon(Icons.Filled.PersonAdd, contentDescription = null) },
-                            onClick = {
-                                showOverflowMenu = false
-                                onOpenNewChatSheet()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("الإعدادات والملف الشخصي") },
-                            onClick = {
-                                showOverflowMenu = false
-                                onOpenSettings()
-                            }
-                        )
+                    }
+                    Box {
+                        IconButton(
+                            onClick = { showOverflowMenu = true },
+                            modifier = Modifier.testTag("chats_overflow_menu")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = "المزيد"
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("مجموعة جديدة") },
+                                leadingIcon = { Icon(Icons.Filled.GroupAdd, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenNewGroupSheet()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("قناة بث جديدة") },
+                                leadingIcon = { Icon(Icons.Filled.Campaign, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenNewChannelSheet()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("محادثة سرية جديدة") },
+                                leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenNewSecretChatSheet()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("الرسائل المحفوظة (ملاحظاتي)") },
+                                leadingIcon = { Icon(Icons.Filled.Bookmark, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenSelfChat()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("إضافة جهة اتصال بالمعرّف") },
+                                leadingIcon = { Icon(Icons.Filled.PersonAdd, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenNewChatSheet()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("الإعدادات والملف الشخصي") },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenSettings()
+                                }
+                            )
+                        }
                     }
                 }
             }
-        )
-
-        AnimatedVisibility(visible = searchExpanded) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text(stringResource(R.string.search_chats_hint)) },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Filled.Close, contentDescription = "مسح البحث")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                    .testTag("chats_search_input")
-            )
         }
 
-        // Folder Filter Chips (WhatsApp + Telegram)
+        AnimatedVisibility(visible = searchExpanded) {
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(24.dp),
+                elevation = 4.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text(stringResource(R.string.search_chats_hint)) },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Filled.Close, contentDescription = "مسح البحث")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("chats_search_input")
+                )
+            }
+        }
+
+        // Liquid Glass Folder Filter Capsules
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             ChatFilter.entries.forEach { filter ->
                 val isSelected = selectedFilter == filter
-                FilterChip(
+                LiquidGlassSubMenuPill(
+                    label = filter.labelAr,
                     selected = isSelected,
                     onClick = { selectedFilter = filter },
-                    label = {
-                        Text(
-                            text = filter.labelAr,
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    },
-                    shape = RoundedCornerShape(20.dp),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    ),
-                    modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}")
+                    testTag = "filter_chip_${filter.name.lowercase()}"
                 )
             }
         }
-
-        HorizontalDivider(color = watsColors.divider, thickness = 0.7.dp)
 
         if (smartDndMode != SmartDndMode.OFF) {
             Surface(
@@ -393,14 +402,15 @@ fun ChatsListScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 88.dp)
+                        contentPadding = PaddingValues(bottom = 96.dp)
                     ) {
                         items(filteredChats, key = { it.id }) { chat ->
                             ChatThreadRow(
                                 chat = chat,
                                 currentUserId = currentUserId,
                                 onClick = { onOpenChat(chat.id) },
-                                onLongClick = { selectedChatForActions = chat }
+                                onLongClick = { selectedChatForActions = chat },
+                                modifier = Modifier.animateItem()
                             )
                         }
                     }
@@ -461,7 +471,8 @@ private fun ChatThreadRow(
     chat: ChatThread,
     currentUserId: String,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val watsColors = LocalWatsChatColors.current
     val title = chat.resolveTitle(currentUserId)
@@ -475,14 +486,14 @@ private fun ChatThreadRow(
     val isSecret = chat.chatType == "secret"
     val isSentByMe = chat.lastMessageSenderId == currentUserId && chat.lastMessageType != "system"
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = watsColors.glassSurface,
-        border = BorderStroke(1.dp, watsColors.glassBorder),
-        modifier = Modifier
+    LiquidGlassSurface(
+        shape = RoundedCornerShape(24.dp),
+        selected = unread > 0,
+        elevation = if (unread > 0) 8.dp else 4.dp,
+        modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .padding(horizontal = 12.dp, vertical = 5.dp)
+            .clip(RoundedCornerShape(24.dp))
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick

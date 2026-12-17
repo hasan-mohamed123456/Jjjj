@@ -1,5 +1,15 @@
 package com.example.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -46,24 +56,17 @@ import androidx.compose.material.icons.outlined.Collections
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.VideoLibrary
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -112,6 +115,12 @@ import com.example.data.network.WebSocketChatClient
 import com.example.data.preferences.ThemePreferences
 import com.example.ui.auth.AuthMode
 import com.example.ui.auth.AuthScreen
+import com.example.ui.components.LiquidDockItem
+import com.example.ui.components.LiquidGlassBackdrop
+import com.example.ui.components.LiquidGlassFloatingDock
+import com.example.ui.components.LiquidGlassNavRail
+import com.example.ui.components.LiquidGlassSubMenuPill
+import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.SmartDndDialog
 import com.example.ui.components.StickerMakerSheet
 import com.example.ui.screens.ActiveCallDialog
@@ -373,204 +382,277 @@ private fun AuthenticatedWatsChatShell(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavigationRail = maxWidth >= 680.dp
+    val dockItems = remember(totalUnreadChats) {
+        TopSections.map { dest ->
+            LiquidDockItem(
+                id = dest.route,
+                label = when (dest.route) {
+                    Routes.CHATS_HUB -> "الدردشات"
+                    Routes.COMMUNITY -> "المجتمع"
+                    Routes.MEDIA -> "الوسائط"
+                    Routes.REELS -> "الريلز"
+                    Routes.EXPLORE -> "استكشاف"
+                    else -> "حسابي"
+                },
+                selectedIcon = dest.selectedIcon,
+                unselectedIcon = dest.unselectedIcon,
+                testTag = dest.testTag,
+                badgeCount = if (dest.route == Routes.CHATS_HUB) totalUnreadChats else 0
+            )
+        }
+    }
 
-        Scaffold(
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            bottomBar = {
-                if (isTopLevelRoute && !useNavigationRail) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        HorizontalDivider(color = watsColors.glassBorder, thickness = 0.8.dp)
-                        NavigationBar(
-                            containerColor = watsColors.glassSurface,
-                            tonalElevation = 0.dp
-                        ) {
-                            TopSections.forEach { dest ->
-                                val selected = currentRoute == dest.route
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { navigateTopSection(dest.route) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                    ),
-                                    icon = {
-                                        if (dest.route == Routes.CHATS_HUB) {
-                                            BadgedBox(
-                                                badge = {
-                                                    if (totalUnreadChats > 0) {
-                                                        Badge { Text(totalUnreadChats.toString()) }
-                                                    }
-                                                }
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                    contentDescription = stringResource(dest.labelRes)
-                                                )
-                                            }
-                                        } else {
-                                            Icon(
-                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                contentDescription = stringResource(dest.labelRes)
-                                            )
-                                        }
-                                    },
-                                    label = {
-                                        Text(
-                                            text = stringResource(dest.labelRes),
-                                            fontSize = 10.sp,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    modifier = Modifier.testTag(dest.testTag)
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            floatingActionButton = {
-                if (currentRoute == Routes.CHATS_HUB) {
-                    when (chatHubSubTab) {
-                        0 -> FloatingActionButton(
-                            onClick = {
-                                newChatInitialMode = NewChatMode.MAIN
-                                showNewChatSheet = true
-                            },
-                            shape = RoundedCornerShape(18.dp),
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.testTag("new_chat_fab")
-                        ) {
-                            Icon(Icons.Filled.AddComment, contentDescription = stringResource(R.string.new_chat))
-                        }
-                        1 -> FloatingActionButton(
-                            onClick = { showAddContactDialog = true },
-                            shape = RoundedCornerShape(18.dp),
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.testTag("contacts_add_fab")
-                        ) {
-                            Icon(Icons.Filled.PersonAdd, contentDescription = stringResource(R.string.add_by_handle))
-                        }
-                        2 -> FloatingActionButton(
-                            onClick = { showStatusComposer = true },
-                            shape = RoundedCornerShape(18.dp),
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.testTag("new_status_fab")
-                        ) {
-                            Icon(Icons.Filled.Edit, contentDescription = "حالة جديدة")
-                        }
-                        3 -> FloatingActionButton(
-                            onClick = { showNewCallPicker = true },
-                            shape = RoundedCornerShape(18.dp),
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.testTag("new_call_fab")
-                        ) {
-                            Icon(Icons.Filled.Call, contentDescription = "مكالمة جديدة")
-                        }
-                    }
-                }
-            }
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                if (isTopLevelRoute && useNavigationRail) {
-                    NavigationRail(containerColor = watsColors.glassSurface) {
-                        TopSections.forEach { dest ->
-                            val selected = currentRoute == dest.route
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { navigateTopSection(dest.route) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = stringResource(dest.labelRes)
-                                    )
-                                },
-                                label = { Text(stringResource(dest.labelRes)) },
-                                modifier = Modifier.testTag("${dest.testTag}_rail")
-                            )
-                        }
-                        NavigationRailItem(
-                            selected = currentRoute == Routes.SETTINGS,
-                            onClick = { navigateTopSection(Routes.SETTINGS) },
-                            icon = { Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.tab_settings)) },
-                            label = { Text(stringResource(R.string.tab_settings)) }
+    fun sectionOrder(route: String?): Int = when (route) {
+        Routes.CHATS_HUB -> 0
+        Routes.COMMUNITY -> 1
+        Routes.MEDIA -> 2
+        Routes.REELS -> 3
+        Routes.EXPLORE -> 4
+        Routes.SOCIAL_PROFILE -> 5
+        Routes.SETTINGS -> 6
+        else -> 7
+    }
+
+    LiquidGlassBackdrop {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useNavigationRail = maxWidth >= 680.dp
+
+            Scaffold(
+                containerColor = Color.Transparent,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                bottomBar = {
+                    if (isTopLevelRoute && !useNavigationRail) {
+                        LiquidGlassFloatingDock(
+                            items = dockItems,
+                            selectedId = currentRoute,
+                            onSelect = ::navigateTopSection
                         )
                     }
-                }
-
-                NavHost(
-                    navController = navController,
-                    startDestination = Routes.CHATS_HUB,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    // SECTION 1: UNIFIED CHAT HUB (Chats + Contacts + Updates/Channels + Calls)
-                    composable(Routes.CHATS_HUB) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .windowInsetsPadding(WindowInsets.statusBars)
-                        ) {
-                            Surface(
-                                color = watsColors.topBarContainer,
-                                tonalElevation = 0.dp
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState())
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                },
+                floatingActionButton = {
+                    if (currentRoute == Routes.CHATS_HUB) {
+                        AnimatedContent(
+                            targetState = chatHubSubTab,
+                            transitionSpec = {
+                                (scaleIn(tween(240), initialScale = 0.78f) + fadeIn(tween(200))) togetherWith
+                                    (scaleOut(tween(180), targetScale = 0.78f) + fadeOut(tween(150)))
+                            },
+                            label = "chatHubFabAnim"
+                        ) { activeTab ->
+                            when (activeTab) {
+                                0 -> FloatingActionButton(
+                                    onClick = {
+                                        newChatInitialMode = NewChatMode.MAIN
+                                        showNewChatSheet = true
+                                    },
+                                    shape = RoundedCornerShape(20.dp),
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.testTag("new_chat_fab")
                                 ) {
-                                    ChatSubMenuPill(
-                                        label = "المحادثات",
-                                        icon = Icons.AutoMirrored.Filled.Chat,
-                                        selected = chatHubSubTab == 0,
-                                        badgeCount = totalUnreadChats,
-                                        onClick = { chatHubSubTab = 0 },
-                                        testTag = "chat_subtab_chats"
-                                    )
-                                    ChatSubMenuPill(
-                                        label = "جهات الاتصال",
-                                        icon = Icons.Filled.Contacts,
-                                        selected = chatHubSubTab == 1,
-                                        onClick = { chatHubSubTab = 1 },
-                                        testTag = "chat_subtab_contacts"
-                                    )
-                                    ChatSubMenuPill(
-                                        label = "الحالات والقنوات",
-                                        icon = Icons.Filled.AutoAwesome,
-                                        selected = chatHubSubTab == 2,
-                                        onClick = { chatHubSubTab = 2 },
-                                        testTag = "chat_subtab_updates"
-                                    )
-                                    ChatSubMenuPill(
-                                        label = "المكالمات",
-                                        icon = Icons.Filled.Call,
-                                        selected = chatHubSubTab == 3,
-                                        onClick = { chatHubSubTab = 3 },
-                                        testTag = "chat_subtab_calls"
-                                    )
+                                    Icon(Icons.Filled.AddComment, contentDescription = stringResource(R.string.new_chat))
+                                }
+                                1 -> FloatingActionButton(
+                                    onClick = { showAddContactDialog = true },
+                                    shape = RoundedCornerShape(20.dp),
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.testTag("contacts_add_fab")
+                                ) {
+                                    Icon(Icons.Filled.PersonAdd, contentDescription = stringResource(R.string.add_by_handle))
+                                }
+                                2 -> FloatingActionButton(
+                                    onClick = { showStatusComposer = true },
+                                    shape = RoundedCornerShape(20.dp),
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.testTag("new_status_fab")
+                                ) {
+                                    Icon(Icons.Filled.Edit, contentDescription = "لحظة جديدة")
+                                }
+                                else -> FloatingActionButton(
+                                    onClick = { showNewCallPicker = true },
+                                    shape = RoundedCornerShape(20.dp),
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.testTag("new_call_fab")
+                                ) {
+                                    Icon(Icons.Filled.Call, contentDescription = "مكالمة جديدة")
                                 }
                             }
-                            HorizontalDivider(color = watsColors.divider, thickness = 0.6.dp)
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (isTopLevelRoute && useNavigationRail) {
+                        LiquidGlassNavRail(
+                            items = dockItems,
+                            selectedId = currentRoute,
+                            onSelect = ::navigateTopSection,
+                            extraBottomAction = {
+                                NavigationRailItem(
+                                    selected = currentRoute == Routes.SETTINGS,
+                                    onClick = { navigateTopSection(Routes.SETTINGS) },
+                                    icon = { Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.tab_settings)) },
+                                    label = { Text(stringResource(R.string.tab_settings), fontSize = 10.sp) }
+                                )
+                            }
+                        )
+                    }
 
-                            Box(modifier = Modifier.weight(1f)) {
-                                when (chatHubSubTab) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = Routes.CHATS_HUB,
+                        modifier = Modifier.weight(1f),
+                        enterTransition = {
+                            if (targetState.destination.route == Routes.CHAT_DETAIL) {
+                                slideInHorizontally(
+                                    animationSpec = tween(360, easing = FastOutSlowInEasing),
+                                    initialOffsetX = { (it * 0.48f).toInt() }
+                                ) + scaleIn(
+                                    animationSpec = tween(360, easing = FastOutSlowInEasing),
+                                    initialScale = 0.90f
+                                ) + fadeIn(tween(260))
+                            } else {
+                                val forward = sectionOrder(targetState.destination.route) >= sectionOrder(initialState.destination.route)
+                                slideInHorizontally(
+                                    animationSpec = tween(320, easing = FastOutSlowInEasing),
+                                    initialOffsetX = { full -> if (forward) (full * 0.22f).toInt() else -(full * 0.22f).toInt() }
+                                ) + scaleIn(
+                                    animationSpec = tween(320, easing = FastOutSlowInEasing),
+                                    initialScale = 0.96f
+                                ) + fadeIn(tween(240))
+                            }
+                        },
+                        exitTransition = {
+                            if (targetState.destination.route == Routes.CHAT_DETAIL) {
+                                scaleOut(
+                                    animationSpec = tween(320, easing = FastOutSlowInEasing),
+                                    targetScale = 0.93f
+                                ) + slideOutHorizontally(
+                                    animationSpec = tween(320, easing = FastOutSlowInEasing),
+                                    targetOffsetX = { -(it * 0.14f).toInt() }
+                                ) + fadeOut(tween(220))
+                            } else {
+                                val forward = sectionOrder(targetState.destination.route) >= sectionOrder(initialState.destination.route)
+                                slideOutHorizontally(
+                                    animationSpec = tween(280, easing = FastOutSlowInEasing),
+                                    targetOffsetX = { full -> if (forward) -(full * 0.16f).toInt() else (full * 0.16f).toInt() }
+                                ) + fadeOut(tween(200))
+                            }
+                        },
+                        popEnterTransition = {
+                            if (initialState.destination.route == Routes.CHAT_DETAIL) {
+                                scaleIn(
+                                    animationSpec = tween(340, easing = FastOutSlowInEasing),
+                                    initialScale = 0.93f
+                                ) + slideInHorizontally(
+                                    animationSpec = tween(340, easing = FastOutSlowInEasing),
+                                    initialOffsetX = { -(it * 0.14f).toInt() }
+                                ) + fadeIn(tween(240))
+                            } else {
+                                slideInHorizontally(
+                                    animationSpec = tween(300, easing = FastOutSlowInEasing),
+                                    initialOffsetX = { -(it * 0.20f).toInt() }
+                                ) + fadeIn(tween(220))
+                            }
+                        },
+                        popExitTransition = {
+                            if (initialState.destination.route == Routes.CHAT_DETAIL) {
+                                slideOutHorizontally(
+                                    animationSpec = tween(340, easing = FastOutSlowInEasing),
+                                    targetOffsetX = { (it * 0.45f).toInt() }
+                                ) + scaleOut(
+                                    animationSpec = tween(340, easing = FastOutSlowInEasing),
+                                    targetScale = 0.90f
+                                ) + fadeOut(tween(220))
+                            } else {
+                                slideOutHorizontally(
+                                    animationSpec = tween(280, easing = FastOutSlowInEasing),
+                                    targetOffsetX = { (it * 0.22f).toInt() }
+                                ) + fadeOut(tween(200))
+                            }
+                        }
+                    ) {
+                        // SECTION 1: UNIFIED CHAT HUB (Chats + Contacts + Updates/Channels + Calls)
+                        composable(Routes.CHATS_HUB) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .windowInsetsPadding(WindowInsets.statusBars)
+                            ) {
+                                LiquidGlassSurface(
+                                    shape = RoundedCornerShape(26.dp),
+                                    elevation = 6.dp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState())
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        LiquidGlassSubMenuPill(
+                                            label = "المحادثات",
+                                            icon = Icons.AutoMirrored.Filled.Chat,
+                                            selected = chatHubSubTab == 0,
+                                            badgeCount = totalUnreadChats,
+                                            onClick = { chatHubSubTab = 0 },
+                                            testTag = "chat_subtab_chats"
+                                        )
+                                        LiquidGlassSubMenuPill(
+                                            label = "جهات الاتصال",
+                                            icon = Icons.Filled.Contacts,
+                                            selected = chatHubSubTab == 1,
+                                            onClick = { chatHubSubTab = 1 },
+                                            testTag = "chat_subtab_contacts"
+                                        )
+                                        LiquidGlassSubMenuPill(
+                                            label = "اللحظات والقنوات",
+                                            icon = Icons.Filled.AutoAwesome,
+                                            selected = chatHubSubTab == 2,
+                                            onClick = { chatHubSubTab = 2 },
+                                            testTag = "chat_subtab_updates"
+                                        )
+                                        LiquidGlassSubMenuPill(
+                                            label = "المكالمات",
+                                            icon = Icons.Filled.Call,
+                                            selected = chatHubSubTab == 3,
+                                            onClick = { chatHubSubTab = 3 },
+                                            testTag = "chat_subtab_calls"
+                                        )
+                                    }
+                                }
+
+                                AnimatedContent(
+                                    targetState = chatHubSubTab,
+                                    transitionSpec = {
+                                        val forward = targetState > initialState
+                                        (slideInHorizontally(
+                                            animationSpec = tween(300, easing = FastOutSlowInEasing),
+                                            initialOffsetX = { if (forward) (it * 0.25f).toInt() else -(it * 0.25f).toInt() }
+                                        ) + scaleIn(
+                                            animationSpec = tween(300, easing = FastOutSlowInEasing),
+                                            initialScale = 0.96f
+                                        ) + fadeIn(tween(240))) togetherWith
+                                            (slideOutHorizontally(
+                                                animationSpec = tween(240, easing = FastOutSlowInEasing),
+                                                targetOffsetX = { if (forward) -(it * 0.18f).toInt() else (it * 0.18f).toInt() }
+                                            ) + fadeOut(tween(180)))
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    label = "chatHubSubTabAnim"
+                                ) { activeSubTab ->
+                                    when (activeSubTab) {
                                     0 -> ChatsListScreen(
                                         currentUserId = currentUserId,
                                         userProfileState = userProfileState,
@@ -688,10 +770,10 @@ private fun AuthenticatedWatsChatShell(
                                         },
                                         onDeleteCall = mainViewModel::deleteCall
                                     )
+                                    }
                                 }
                             }
                         }
-                    }
 
                     // SECTION 2: COMMUNITY FEED, GROUPS, STORIES, FRIENDS & FOLLOWERS
                     composable(Routes.COMMUNITY) {
@@ -1088,6 +1170,7 @@ private fun AuthenticatedWatsChatShell(
                 }
             }
         }
+        }
     }
 
     if (showNewChatSheet) {
@@ -1164,62 +1247,6 @@ private fun AuthenticatedWatsChatShell(
                 showSmartDndDialog = false
             }
         )
-    }
-}
-
-@Composable
-private fun ChatSubMenuPill(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    badgeCount: Int = 0,
-    onClick: () -> Unit,
-    testTag: String
-) {
-    val watsColors = LocalWatsChatColors.current
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-        border = if (selected) null else BorderStroke(1.dp, watsColors.divider),
-        modifier = Modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .testTag(testTag)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 14.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-            )
-            if (badgeCount > 0) {
-                Spacer(modifier = Modifier.width(6.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary)
-                        .padding(horizontal = 6.dp, vertical = 1.dp)
-                ) {
-                    Text(
-                        text = badgeCount.toString(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimary
-                    )
-                }
-            }
-        }
     }
 }
 
