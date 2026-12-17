@@ -27,13 +27,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -89,6 +92,8 @@ fun ChatsListScreen(
     onOpenSelfChat: () -> Unit,
     onOpenNewChatSheet: () -> Unit,
     onOpenNewGroupSheet: () -> Unit,
+    onOpenNewChannelSheet: () -> Unit = {},
+    onOpenNewSecretChatSheet: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onTogglePin: (ChatThread) -> Unit,
     onToggleMute: (ChatThread) -> Unit,
@@ -152,7 +157,23 @@ fun ChatsListScreen(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("راسل نفسك (ملاحظاتي)") },
+                            text = { Text("قناة جديدة (بث تيليجرام)") },
+                            leadingIcon = { Icon(Icons.Filled.Campaign, contentDescription = null) },
+                            onClick = {
+                                showOverflowMenu = false
+                                onOpenNewChannelSheet()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("محادثة سرية جديدة") },
+                            leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+                            onClick = {
+                                showOverflowMenu = false
+                                onOpenNewSecretChatSheet()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("الرسائل المحفوظة (ملاحظاتي)") },
                             leadingIcon = { Icon(Icons.Filled.Bookmark, contentDescription = null) },
                             onClick = {
                                 showOverflowMenu = false
@@ -201,7 +222,7 @@ fun ChatsListScreen(
             )
         }
 
-        // Filter Chips
+        // Folder Filter Chips (WhatsApp + Telegram)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -232,7 +253,6 @@ fun ChatsListScreen(
 
         HorizontalDivider(color = watsColors.divider, thickness = 0.7.dp)
 
-        // Handle Banner for quick sharing
         if (profile != null && profile.handle.isNotBlank()) {
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
@@ -253,7 +273,7 @@ fun ChatsListScreen(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "شارك هذا المعرّف ليتمكن أصدقاؤك من إضافتك ومراسلتك فوراً",
+                            text = "شارك المعرّف لإضافة الأصدقاء وبدء الدردشات والقنوات والمحادثات السرية",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -292,7 +312,9 @@ fun ChatsListScreen(
                         val matchesTab = when (selectedFilter) {
                             ChatFilter.ALL -> !isArchived
                             ChatFilter.UNREAD -> !isArchived && chat.unreadCountFor(currentUserId) > 0
+                            ChatFilter.PERSONAL -> !isArchived && chat.chatType in setOf("direct", "self", "secret")
                             ChatFilter.GROUPS -> !isArchived && chat.chatType == "group"
+                            ChatFilter.CHANNELS -> !isArchived && chat.chatType == "channel"
                             ChatFilter.ARCHIVED -> isArchived
                         }
                         val title = chat.resolveTitle(currentUserId)
@@ -344,22 +366,18 @@ fun ChatsListScreen(
                 ListItem(
                     headlineContent = { Text(if (isPinned) "إلغاء التثبيت" else "تثبيت المحادثة") },
                     leadingContent = { Icon(Icons.Filled.PushPin, contentDescription = null) },
-                    modifier = Modifier.clickable(
-                        onClick = {
-                            onTogglePin(chat)
-                            selectedChatForActions = null
-                        }
-                    )
+                    modifier = Modifier.clickable {
+                        onTogglePin(chat)
+                        selectedChatForActions = null
+                    }
                 )
                 ListItem(
                     headlineContent = { Text(if (isMuted) "إلغاء كتم الإشعارات" else "كتم الإشعارات") },
                     leadingContent = { Icon(Icons.Filled.NotificationsOff, contentDescription = null) },
-                    modifier = Modifier.clickable(
-                        onClick = {
-                            onToggleMute(chat)
-                            selectedChatForActions = null
-                        }
-                    )
+                    modifier = Modifier.clickable {
+                        onToggleMute(chat)
+                        selectedChatForActions = null
+                    }
                 )
                 ListItem(
                     headlineContent = { Text(if (isArchived) "إلغاء الأرشفة" else "أرشفة المحادثة") },
@@ -369,12 +387,10 @@ fun ChatsListScreen(
                             contentDescription = null
                         )
                     },
-                    modifier = Modifier.clickable(
-                        onClick = {
-                            onToggleArchive(chat)
-                            selectedChatForActions = null
-                        }
-                    )
+                    modifier = Modifier.clickable {
+                        onToggleArchive(chat)
+                        selectedChatForActions = null
+                    }
                 )
             }
         }
@@ -397,6 +413,8 @@ private fun ChatThreadRow(
     val isMuted = currentUserId in chat.mutedBy
     val isSelf = chat.chatType == "self"
     val isGroup = chat.chatType == "group"
+    val isChannel = chat.chatType == "channel"
+    val isSecret = chat.chatType == "secret"
     val isSentByMe = chat.lastMessageSenderId == currentUserId && chat.lastMessageType != "system"
 
     Row(
@@ -415,6 +433,8 @@ private fun ChatThreadRow(
             photoUrl = photoUrl,
             isGroup = isGroup,
             isSelf = isSelf,
+            isChannel = isChannel,
+            isSecret = isSecret,
             size = 54.dp
         )
 
@@ -426,14 +446,27 @@ private fun ChatThreadRow(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
-                )
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (chat.disappearingSeconds > 0L) {
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Icon(
+                            imageVector = Icons.Filled.Timer,
+                            contentDescription = "اختفاء تلقائي",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = formatChatTimestamp(chat.lastMessageAt ?: chat.createdAt),

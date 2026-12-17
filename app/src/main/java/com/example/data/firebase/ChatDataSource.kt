@@ -8,6 +8,24 @@ import com.example.data.model.StatusUpdate
 import com.example.data.model.UserProfile
 import kotlinx.coroutines.flow.Flow
 
+data class MessageContentDraft(
+    val messageType: String = "text",
+    val text: String = "",
+    val imageBase64: String? = null,
+    val audioBase64: String? = null,
+    val audioDurationSec: Long = 0L,
+    val fileName: String? = null,
+    val fileSizeBytes: Long = 0L,
+    val pollQuestion: String? = null,
+    val pollOptions: List<String> = emptyList(),
+    val locationLabel: String? = null,
+    val locationLat: Double? = null,
+    val locationLng: Double? = null,
+    val sharedContactName: String? = null,
+    val sharedContactHandle: String? = null,
+    val forwardedFromName: String? = null
+)
+
 interface ChatDataSource {
     val isCloudBacked: Boolean
 
@@ -35,11 +53,34 @@ interface ChatDataSource {
 
     suspend fun getOrCreateSelfChat(userProfile: UserProfile): Result<String>
     suspend fun getOrCreateDirectChat(userProfile: UserProfile, contact: Contact): Result<String>
+    suspend fun createSecretChat(
+        userProfile: UserProfile,
+        contact: Contact,
+        disappearingSeconds: Long = 60L
+    ): Result<String>
     suspend fun createGroupChat(
         userProfile: UserProfile,
         title: String,
-        selectedContacts: List<Contact>
+        selectedContacts: List<Contact>,
+        description: String = ""
     ): Result<String>
+    suspend fun createChannelChat(
+        userProfile: UserProfile,
+        title: String,
+        description: String,
+        subscribers: List<Contact>
+    ): Result<String>
+
+    suspend fun addMembersToChat(chat: ChatThread, newContacts: List<Contact>): Result<Unit>
+    suspend fun updateChatMetadata(
+        chat: ChatThread,
+        title: String = chat.title,
+        description: String = chat.description,
+        disappearingSeconds: Long = chat.disappearingSeconds
+    ): Result<Unit>
+    suspend fun setChatDisappearingTimer(chat: ChatThread, seconds: Long): Result<Unit>
+    suspend fun pinChatMessage(chat: ChatThread, message: ChatMessage?): Result<Unit>
+    suspend fun clearChatMessages(chat: ChatThread): Result<Unit>
 
     suspend fun toggleChatFlag(chat: ChatThread, field: String, enabled: Boolean): Result<Unit>
     suspend fun markChatRead(
@@ -57,6 +98,16 @@ interface ChatDataSource {
         customMessageId: String? = null
     ): Result<Unit>
 
+    suspend fun sendRichMessage(
+        chat: ChatThread,
+        senderName: String,
+        draft: MessageContentDraft,
+        replyTo: ChatMessage? = null,
+        customMessageId: String? = null
+    ): Result<Unit>
+
+    suspend fun editMessage(chatId: String, message: ChatMessage, newText: String): Result<Unit>
+    suspend fun votePoll(chatId: String, message: ChatMessage, optionIndex: Int): Result<Unit>
     suspend fun toggleReaction(chatId: String, message: ChatMessage, emoji: String): Result<Unit>
     suspend fun toggleStarMessage(chatId: String, message: ChatMessage): Result<Unit>
     suspend fun deleteMessageForEveryone(chatId: String, message: ChatMessage): Result<Unit>
@@ -66,6 +117,16 @@ interface ChatDataSource {
         text: String,
         backgroundColorHex: String,
         contacts: List<Contact>
+    ): Result<Unit>
+
+    suspend fun postRichStatus(
+        userProfile: UserProfile,
+        text: String,
+        backgroundColorHex: String,
+        contacts: List<Contact>,
+        mediaType: String = "text",
+        mediaBase64: String? = null,
+        videoUri: String? = null
     ): Result<Unit>
 
     suspend fun markStatusSeen(status: StatusUpdate): Result<Unit>

@@ -19,14 +19,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.isSystemInDarkTheme
+import com.example.data.model.ChatWallpaperPreset
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +72,8 @@ fun UserAvatar(
     photoBase64: String? = null,
     isGroup: Boolean = false,
     isSelf: Boolean = false,
+    isChannel: Boolean = false,
+    isSecret: Boolean = false,
     isOnline: Boolean = false,
     hasUnseenStatus: Boolean = false,
     size: Dp = 50.dp,
@@ -102,6 +108,14 @@ fun UserAvatar(
                         contentDescription = name,
                         tint = Color.White,
                         modifier = Modifier.size(size * 0.48f)
+                    )
+                }
+                isChannel -> {
+                    Icon(
+                        imageVector = Icons.Filled.Campaign,
+                        contentDescription = name,
+                        tint = Color.White,
+                        modifier = Modifier.size(size * 0.52f)
                     )
                 }
                 isGroup -> {
@@ -140,7 +154,24 @@ fun UserAvatar(
             }
         }
 
-        if (isOnline && !isGroup && !isSelf) {
+        if (isSecret) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
+                    .padding(3.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = "سرية",
+                    tint = Color.White,
+                    modifier = Modifier.size(11.dp)
+                )
+            }
+        } else if (isOnline && !isGroup && !isSelf && !isChannel) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -159,15 +190,22 @@ fun UserAvatar(
 @Composable
 fun ChatWallpaperBackground(
     modifier: Modifier = Modifier,
+    preset: ChatWallpaperPreset = ChatWallpaperPreset.CLASSIC,
     content: @Composable () -> Unit
 ) {
     val watsColors = LocalWatsChatColors.current
+    val dark = isSystemInDarkTheme()
+    val bgColor = if (preset == ChatWallpaperPreset.CLASSIC) {
+        watsColors.chatWallpaper
+    } else {
+        Color(if (dark) preset.darkColorHex else preset.lightColorHex)
+    }
     val patternColor = watsColors.onBubble.copy(alpha = 0.045f)
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(watsColors.chatWallpaper)
+            .background(bgColor)
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val step = 96.dp.toPx()

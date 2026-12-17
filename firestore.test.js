@@ -370,3 +370,142 @@ test("Calls: creation, active update, and terminal state locking", async () => {
     })
   );
 });
+
+test("Channels, Secret Chats, Polls, Stickers, Editing, Pinning & Video Statuses", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const eveDb = testEnv.authenticatedContext(EVE_UID).firestore();
+  const past = new Date(Date.now() - 4000);
+
+  // Create channel
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("ch_news").set({
+      chatType: "channel",
+      title: "أخبار واتس غرام",
+      description: "قناة رسمية",
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      memberPhotos: {},
+      createdBy: ALICE_UID,
+      lastMessageText: "تم إنشاء القناة",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageType: "system",
+      lastMessageAt: past,
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      pinnedBy: [],
+      mutedBy: [],
+      archivedBy: [],
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Send poll & vote
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("ch_news").collection("messages").doc("poll_1").set({
+      chatId: "ch_news",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      messageType: "poll",
+      text: "",
+      pollQuestion: "أفضل ميزة؟",
+      pollOptions: ["القنوات", "الملصقات"],
+      pollVotes: {},
+      reactions: {},
+      readBy: [ALICE_UID],
+      starredBy: [],
+      deleted: false,
+      edited: false,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Bob can vote in poll
+  await assertSucceeds(
+    bobDb.collection("chats").doc("ch_news").collection("messages").doc("poll_1").update({
+      pollVotes: { [BOB_UID]: 1 },
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Alice can edit her message & pin it in chat
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("ch_news").collection("messages").doc("poll_1").update({
+      text: "تم التحديث",
+      edited: true,
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("ch_news").update({
+      pinnedMessageId: "poll_1",
+      pinnedMessageText: "📊 أفضل ميزة؟",
+      disappearingSeconds: 3600,
+      updatedAt: new Date(Date.now() - 600),
+    })
+  );
+
+  // Secret chat + Sticker message
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("sec_1").set({
+      chatType: "secret",
+      title: "Bob",
+      description: "محادثة سرية",
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      memberPhotos: {},
+      createdBy: ALICE_UID,
+      lastMessageText: "🔒 سرية",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageType: "system",
+      lastMessageAt: past,
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      pinnedBy: [],
+      mutedBy: [],
+      archivedBy: [],
+      disappearingSeconds: 60,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("sec_1").collection("messages").doc("stk_1").set({
+      chatId: "sec_1",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      messageType: "sticker",
+      text: "ملصق",
+      imageBase64: "AAAA",
+      expiresAtMillis: Date.now() + 60000,
+      reactions: {},
+      readBy: [ALICE_UID],
+      starredBy: [],
+      deleted: false,
+      edited: false,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Video Status
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_vid_1").set({
+      userId: ALICE_UID,
+      authorName: "Alice",
+      mediaType: "video",
+      mediaBase64: "THUMB",
+      videoUri: "content://media/external/video/media/42",
+      text: "فيديو جديد",
+      backgroundColorHex: "#008069",
+      viewerUids: [ALICE_UID, BOB_UID],
+      seenBy: [ALICE_UID],
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertFails(eveDb.collection("statuses").doc("st_vid_1").get());
+});
+

@@ -37,7 +37,7 @@ class ExampleRobolectricTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
 
-        assertEquals("واتس شات", appName)
+        assertEquals("واتس غرام", appName)
     }
 
     @Test
@@ -338,7 +338,13 @@ class ExampleRobolectricTest {
 
         composeRule.waitForIdle()
         composeRule.onNodeWithText("+9647701234567").assertIsDisplayed()
-        composeRule.onNodeWithTag("websocket_settings_item").performClick()
+        composeRule.onNodeWithTag("edit_profile_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("change_profile_photo_button").assertIsDisplayed()
+        composeRule.onNodeWithText("إلغاء").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("websocket_settings_item").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("websocket_enabled_switch").performClick()
         composeRule.onNodeWithTag("save_websocket_button").performClick()
@@ -346,9 +352,173 @@ class ExampleRobolectricTest {
 
         assertEquals("wss://chat.example.com/ws", savedWsUrl)
         assertTrue(savedWsEnabled)
+    }
 
-        composeRule.onNodeWithTag("edit_profile_button").performClick()
+    @Test
+    fun `rich text spoilers and interactive poll voting work cleanly`() {
+        val now = com.google.firebase.Timestamp.now()
+        val groupChat = com.example.data.model.ChatThread(
+            id = "grp_1",
+            chatType = "group",
+            title = "مجموعة الأصدقاء",
+            memberUids = listOf("u_me", "u_1"),
+            memberNames = mapOf("u_me" to "حسن", "u_1" to "أحمد"),
+            pinnedMessageId = "m_poll",
+            pinnedMessageText = "استطلاع: متى نلتقي؟"
+        )
+        val pollMsg = com.example.data.model.ChatMessage(
+            id = "m_poll",
+            chatId = groupChat.id,
+            senderId = "u_1",
+            senderName = "أحمد",
+            messageType = "poll",
+            pollQuestion = "متى نلتقي؟",
+            pollOptions = listOf("الخميس", "الجمعة"),
+            createdAt = now
+        )
+        var votedOption = -1
+
+        composeRule.setContent {
+            WatsChatTheme {
+                com.example.ui.screens.ChatDetailContent(
+                    currentUserId = "u_me",
+                    userProfile = UserProfile(uid = "u_me", displayName = "حسن", handle = "hasan_1"),
+                    chatState = UiState.Success(groupChat),
+                    messagesState = UiState.Success(listOf(pollMsg)),
+                    replyingTo = null,
+                    isSendingImage = false,
+                    readReceiptsEnabled = true,
+                    enterToSend = false,
+                    onBack = {},
+                    onStartCall = { _, _, _ -> },
+                    onMarkRead = { _, _ -> },
+                    onSendText = { _, _ -> },
+                    onPickImage = {},
+                    onVotePoll = { _, idx -> votedOption = idx },
+                    onSetReplyTarget = {},
+                    onToggleReaction = { _, _ -> },
+                    onToggleStar = {},
+                    onDeleteForEveryone = {}
+                )
+            }
+        }
+
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("change_profile_photo_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("pinned_message_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("متى نلتقي؟").assertIsDisplayed()
+        composeRule.onNodeWithTag("poll_option_m_poll_1").performClick()
+        assertEquals(1, votedOption)
+    }
+
+    @Test
+    fun `channel read only hides composer for non creator subscribers`() {
+        val channel = com.example.data.model.ChatThread(
+            id = "ch_tech",
+            chatType = "channel",
+            title = "قناة واتس غرام",
+            createdBy = "u_admin",
+            memberUids = listOf("u_admin", "u_me")
+        )
+        composeRule.setContent {
+            WatsChatTheme {
+                com.example.ui.screens.ChatDetailContent(
+                    currentUserId = "u_me",
+                    userProfile = UserProfile(uid = "u_me", displayName = "حسن", handle = "hasan_1"),
+                    chatState = UiState.Success(channel),
+                    messagesState = UiState.Success(emptyList()),
+                    replyingTo = null,
+                    isSendingImage = false,
+                    readReceiptsEnabled = true,
+                    enterToSend = false,
+                    onBack = {},
+                    onStartCall = { _, _, _ -> },
+                    onMarkRead = { _, _ -> },
+                    onSendText = { _, _ -> },
+                    onPickImage = {},
+                    onSetReplyTarget = {},
+                    onToggleReaction = { _, _ -> },
+                    onToggleStar = {},
+                    onDeleteForEveryone = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("channel_readonly_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("message_composer_input").assertDoesNotExist()
+    }
+
+    @Test
+    fun `updates screen displays photo video status composer modes and channels`() {
+        val profile = UserProfile(uid = "u_me", displayName = "حسن", handle = "hasan_1")
+        val channels = listOf(
+            com.example.data.model.ChatThread(
+                id = "ch_1",
+                chatType = "channel",
+                title = "أخبار واتس غرام",
+                description = "آخر التحديثات",
+                memberUids = listOf("u_me")
+            )
+        )
+        composeRule.setContent {
+            WatsChatTheme {
+                com.example.ui.screens.UpdatesScreen(
+                    currentUserId = "u_me",
+                    userProfile = profile,
+                    contacts = emptyList(),
+                    statusesState = UiState.Success(emptyList()),
+                    channels = channels,
+                    isBusy = false,
+                    showComposerExternal = true,
+                    onDismissComposerExternal = {},
+                    onOpenComposer = {},
+                    onMarkSeen = {},
+                    onDeleteStatus = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("status_mode_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("status_mode_image").assertIsDisplayed()
+        composeRule.onNodeWithTag("status_mode_video").assertIsDisplayed()
+        composeRule.onNodeWithText("أخبار واتس غرام").assertIsDisplayed()
+    }
+
+    @Test
+    fun `settings supports pin lock and sticker studio trigger`() {
+        val profile = UserProfile(uid = "u_me", displayName = "حسن", handle = "hasan_1")
+        var configuredPin: String? = null
+        var openedStickerStudio = false
+
+        composeRule.setContent {
+            WatsChatTheme {
+                com.example.ui.screens.SettingsAndProfileScreen(
+                    userProfile = profile,
+                    themeMode = com.example.data.model.ThemeMode.SYSTEM,
+                    readReceiptsEnabled = true,
+                    enterToSend = false,
+                    isBusy = false,
+                    onChangeThemeMode = {},
+                    onToggleReadReceipts = {},
+                    onToggleEnterToSend = {},
+                    onSetAppLockPin = { configuredPin = it },
+                    onOpenStickerStudio = { openedStickerStudio = true },
+                    onUpdateProfile = { _, _, _, _, _, _ -> },
+                    onCopyHandle = {},
+                    onSignOutClick = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_sticker_studio_item").performClick()
+        assertTrue(openedStickerStudio)
+
+        composeRule.onNodeWithTag("app_lock_pin_item").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("set_app_lock_pin_input").performTextInput("2580")
+        composeRule.onNodeWithTag("save_app_lock_pin_button").performClick()
+        assertEquals("2580", configuredPin)
     }
 }

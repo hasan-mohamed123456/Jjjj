@@ -20,9 +20,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
@@ -30,8 +32,11 @@ import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.KeyboardReturn
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -66,8 +71,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.model.ChatWallpaperPreset
 import com.example.data.model.ThemeMode
 import com.example.data.model.UserProfile
 import com.example.data.network.WebSocketStatus
@@ -82,16 +89,26 @@ import kotlinx.coroutines.launch
 fun SettingsAndProfileScreen(
     userProfile: UserProfile?,
     themeMode: ThemeMode,
+    chatWallpaper: ChatWallpaperPreset = ChatWallpaperPreset.CLASSIC,
     readReceiptsEnabled: Boolean,
     enterToSend: Boolean,
+    lastSeenVisible: Boolean = true,
+    hidePreviewWhenLocked: Boolean = false,
+    hasAppLockPin: Boolean = false,
+    customStickersCount: Int = 0,
     webSocketUrl: String = "",
     webSocketEnabled: Boolean = false,
     webSocketStatus: WebSocketStatusInfo = WebSocketStatusInfo(),
     isCloudBacked: Boolean = true,
     isBusy: Boolean,
     onChangeThemeMode: (ThemeMode) -> Unit,
+    onChangeChatWallpaper: (ChatWallpaperPreset) -> Unit = {},
     onToggleReadReceipts: (Boolean) -> Unit,
     onToggleEnterToSend: (Boolean) -> Unit,
+    onToggleLastSeen: (Boolean) -> Unit = {},
+    onToggleHidePreview: (Boolean) -> Unit = {},
+    onSetAppLockPin: (String?) -> Unit = {},
+    onOpenStickerStudio: () -> Unit = {},
     onSaveWebSocketConfig: (url: String, enabled: Boolean) -> Unit = { _, _ -> },
     onUpdateProfile: (UserProfile, String, String, String, String?, () -> Unit) -> Unit,
     onCopyHandle: (String) -> Unit,
@@ -105,6 +122,8 @@ fun SettingsAndProfileScreen(
 
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
+    var showWallpaperDialog by remember { mutableStateOf(false) }
+    var showPinDialog by remember { mutableStateOf(false) }
     var showWebSocketDialog by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -246,6 +265,61 @@ fun SettingsAndProfileScreen(
                     HorizontalDivider(color = watsColors.divider)
                 }
 
+                // Sticker Maker Studio
+                ListItem(
+                    headlineContent = { Text("صانع الملصقات المدمج") },
+                    supportingContent = {
+                        Text(
+                            if (customStickersCount > 0) "لديك $customStickersCount ملصق مخصص محفوظ في حزمتك"
+                            else "صمّم ملصقاتك الخاصة من صورك أو مع نصوص وإيموجي"
+                        )
+                    },
+                    leadingContent = {
+                        Icon(
+                            Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    modifier = Modifier
+                        .clickable(onClick = onOpenStickerStudio)
+                        .testTag("settings_sticker_studio_item")
+                )
+
+                // App Lock PIN
+                ListItem(
+                    headlineContent = { Text("قفل التطبيق برمز PIN") },
+                    supportingContent = {
+                        Text(if (hasAppLockPin) "مفعّل (رمز من 4 أرقام) — اضغط للتغيير أو الإلغاء" else "غير مفعّل — احمِ محادثاتك برمز سري")
+                    },
+                    leadingContent = {
+                        Icon(
+                            Icons.Filled.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    modifier = Modifier
+                        .clickable { showPinDialog = true }
+                        .testTag("app_lock_pin_item")
+                )
+
+                // Chat Wallpaper Preset
+                ListItem(
+                    headlineContent = { Text("خلفية الدردشة") },
+                    supportingContent = { Text(chatWallpaper.labelAr) },
+                    leadingContent = {
+                        Icon(
+                            Icons.Filled.Wallpaper,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    modifier = Modifier
+                        .clickable { showWallpaperDialog = true }
+                        .testTag("wallpaper_settings_item")
+                )
+
                 // WebSocket Real-time Connection Setting
                 ListItem(
                     headlineContent = { Text("خادم الدردشة المباشرة (WebSocket)") },
@@ -287,6 +361,44 @@ fun SettingsAndProfileScreen(
                     modifier = Modifier
                         .clickable { showThemeDialog = true }
                         .testTag("theme_settings_item")
+                )
+
+                ListItem(
+                    headlineContent = { Text("إظهار آخر ظهور والمتصل الآن") },
+                    supportingContent = { Text("السماح للآخرين برؤية آخر ظهور وحالة اتصالك") },
+                    leadingContent = {
+                        Icon(
+                            Icons.Filled.VisibilityOff,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = lastSeenVisible,
+                            onCheckedChange = onToggleLastSeen,
+                            modifier = Modifier.testTag("last_seen_switch")
+                        )
+                    }
+                )
+
+                ListItem(
+                    headlineContent = { Text("إخفاء معاينة الرسائل في القائمة") },
+                    supportingContent = { Text("تعتيم نص الرسالة الأخيرة لحماية خصوصيتك في الأماكن العامة") },
+                    leadingContent = {
+                        Icon(
+                            Icons.Filled.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = hidePreviewWhenLocked,
+                            onCheckedChange = onToggleHidePreview,
+                            modifier = Modifier.testTag("hide_preview_switch")
+                        )
+                    }
                 )
 
                 ListItem(
@@ -505,6 +617,104 @@ fun SettingsAndProfileScreen(
         )
     }
 
+    if (showWallpaperDialog) {
+        AlertDialog(
+            onDismissRequest = { showWallpaperDialog = false },
+            title = { Text("اختر خلفية الدردشة") },
+            text = {
+                Column {
+                    ChatWallpaperPreset.entries.forEach { preset ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onChangeChatWallpaper(preset)
+                                    showWallpaperDialog = false
+                                }
+                                .padding(vertical = 8.dp)
+                        ) {
+                            RadioButton(
+                                selected = chatWallpaper == preset,
+                                onClick = {
+                                    onChangeChatWallpaper(preset)
+                                    showWallpaperDialog = false
+                                }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(preset.lightColorHex))
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(preset.labelAr)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showWallpaperDialog = false }) { Text("إغلاق") }
+            }
+        )
+    }
+
+    if (showPinDialog) {
+        var pinInput by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showPinDialog = false },
+            title = { Text("قفل التطبيق برمز PIN") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("أدخل رمزاً سرياً مكوناً من 4 أرقام لقفل واتس غرام عند الفتح:")
+                    OutlinedTextField(
+                        value = pinInput,
+                        onValueChange = { ch ->
+                            val digits = ch.filter { it.isDigit() }
+                            if (digits.length <= 4) pinInput = digits
+                        },
+                        label = { Text("رمز PIN (4 أرقام)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("set_app_lock_pin_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSetAppLockPin(pinInput)
+                        showPinDialog = false
+                    },
+                    enabled = pinInput.length == 4,
+                    modifier = Modifier.testTag("save_app_lock_pin_button")
+                ) {
+                    Text("حفظ الرمز")
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (hasAppLockPin) {
+                        TextButton(
+                            onClick = {
+                                onSetAppLockPin(null)
+                                showPinDialog = false
+                            }
+                        ) {
+                            Text("إلغاء القفل", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    TextButton(onClick = { showPinDialog = false }) {
+                        Text("إغلاق")
+                    }
+                }
+            }
+        )
+    }
+
     if (showThemeDialog) {
         AlertDialog(
             onDismissRequest = { showThemeDialog = false },
@@ -636,4 +846,3 @@ fun WebSocketConfigDialog(
         }
     )
 }
-

@@ -4,9 +4,12 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.firebase.ChatDataSource
+import com.example.data.firebase.MessageContentDraft
 import com.example.data.model.CallRecord
 import com.example.data.model.ChatThread
+import com.example.data.model.ChatWallpaperPreset
 import com.example.data.model.Contact
+import com.example.data.model.CustomSticker
 import com.example.data.model.StatusUpdate
 import com.example.data.model.ThemeMode
 import com.example.data.model.UiState
@@ -29,7 +32,9 @@ import kotlinx.coroutines.launch
 enum class ChatFilter(val labelAr: String) {
     ALL("الكل"),
     UNREAD("غير مقروءة"),
+    PERSONAL("شخصية"),
     GROUPS("المجموعات"),
+    CHANNELS("القنوات"),
     ARCHIVED("المؤرشفة")
 }
 
@@ -54,11 +59,26 @@ class MainViewModel(
     val themeMode: StateFlow<ThemeMode> = themePreferences.themeMode
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), ThemeMode.SYSTEM)
 
+    val chatWallpaper: StateFlow<ChatWallpaperPreset> = themePreferences.chatWallpaper
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), ChatWallpaperPreset.CLASSIC)
+
     val readReceiptsEnabled: StateFlow<Boolean> = themePreferences.readReceiptsEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), true)
 
     val enterToSend: StateFlow<Boolean> = themePreferences.enterToSend
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
+
+    val lastSeenVisible: StateFlow<Boolean> = themePreferences.lastSeenVisible
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), true)
+
+    val hidePreviewWhenLocked: StateFlow<Boolean> = themePreferences.hidePreviewWhenLocked
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
+
+    val appLockPin: StateFlow<String?> = themePreferences.appLockPin
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
+
+    val customStickers: StateFlow<List<CustomSticker>> = themePreferences.customStickers
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
 
     val webSocketUrl: StateFlow<String> = themePreferences.webSocketUrl
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), "")
@@ -111,12 +131,49 @@ class MainViewModel(
         viewModelScope.launch { themePreferences.setThemeMode(mode) }
     }
 
+    fun setChatWallpaper(preset: ChatWallpaperPreset) {
+        viewModelScope.launch {
+            themePreferences.setChatWallpaper(preset)
+            _events.tryEmit("تم تغيير خلفية الدردشة إلى ${preset.labelAr}")
+        }
+    }
+
     fun setReadReceipts(enabled: Boolean) {
         viewModelScope.launch { themePreferences.setReadReceiptsEnabled(enabled) }
     }
 
     fun setEnterToSend(enabled: Boolean) {
         viewModelScope.launch { themePreferences.setEnterToSend(enabled) }
+    }
+
+    fun setLastSeenVisible(visible: Boolean) {
+        viewModelScope.launch { themePreferences.setLastSeenVisible(visible) }
+    }
+
+    fun setHidePreviewWhenLocked(hide: Boolean) {
+        viewModelScope.launch { themePreferences.setHidePreviewWhenLocked(hide) }
+    }
+
+    fun setAppLockPin(pin: String?) {
+        viewModelScope.launch {
+            themePreferences.setAppLockPin(pin)
+            _events.tryEmit(if (pin.isNullOrBlank()) "تم إلغاء قفل التطبيق" else "تم تفعيل رمز قفل التطبيق (PIN)")
+        }
+    }
+
+    fun addCustomSticker(base64: String, label: String, onSaved: (CustomSticker) -> Unit = {}) {
+        viewModelScope.launch {
+            val saved = themePreferences.addCustomSticker(base64, label)
+            _events.tryEmit("تم حفظ الملصق في حزمتك")
+            onSaved(saved)
+        }
+    }
+
+    fun deleteCustomSticker(stickerId: String) {
+        viewModelScope.launch {
+            themePreferences.deleteCustomSticker(stickerId)
+            _events.tryEmit("تم حذف الملصق")
+        }
     }
 
     fun setWebSocketConfig(url: String, enabled: Boolean) {
@@ -227,20 +284,58 @@ class MainViewModel(
         }
     }
 
-    fun createGroupChat(
+    fun createSecretChat(
         profile: UserProfile,
-        title: String,
-        members: List<Contact>,
+        contact: Contact,
+        disappearingSeconds: Long = 60L,
         onCreated: (String) -> Unit
     ) {
         viewModelScope.launch {
             _isActionBusy.value = true
-            repository.createGroupChat(profile, title, members)
+            repository.createSecretChat(profile, contact, disappearingSeconds)
+                .onSuccess { chatId ->
+                    _events.tryEmit("🔒 تم بدء محادثة سرية مع ${contact.displayName}")
+                    onCreated(chatId)
+                }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر إنشاء المحادثة السرية") }
+            _isActionBusy.value = false
+        }
+    }
+
+    fun createGroupChat(
+        profile: UserProfile,
+        title: String,
+        members: List<Contact>,
+        description: String = "",
+        onCreated: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            _isActionBusy.value = true
+            repository.createGroupChat(profile, title, members, description)
                 .onSuccess { chatId ->
                     _events.tryEmit("تم إنشاء مجموعة \"$title\"")
                     onCreated(chatId)
                 }
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر إنشاء المجموعة") }
+            _isActionBusy.value = false
+        }
+    }
+
+    fun createChannelChat(
+        profile: UserProfile,
+        title: String,
+        description: String,
+        subscribers: List<Contact>,
+        onCreated: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            _isActionBusy.value = true
+            repository.createChannelChat(profile, title, description, subscribers)
+                .onSuccess { chatId ->
+                    _events.tryEmit("تم إنشاء قناة \"$title\"")
+                    onCreated(chatId)
+                }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر إنشاء القناة") }
             _isActionBusy.value = false
         }
     }
@@ -275,16 +370,64 @@ class MainViewModel(
         colorHex: String,
         contactList: List<Contact>,
         onPosted: () -> Unit = {}
+    ) = postRichStatus(profile, text, colorHex, contactList, "text", null, null, onPosted)
+
+    fun postRichStatus(
+        profile: UserProfile,
+        text: String,
+        colorHex: String,
+        contactList: List<Contact>,
+        mediaType: String,
+        mediaBase64: String?,
+        videoUri: String?,
+        onPosted: () -> Unit = {}
     ) {
         viewModelScope.launch {
             _isActionBusy.value = true
-            repository.postStatus(profile, text, colorHex, contactList)
+            repository.postRichStatus(profile, text, colorHex, contactList, mediaType, mediaBase64, videoUri)
                 .onSuccess {
-                    _events.tryEmit("تم نشر الحالة")
+                    _events.tryEmit("تم نشر الحالة بنجاح")
                     onPosted()
                 }
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر نشر الحالة") }
             _isActionBusy.value = false
+        }
+    }
+
+    fun replyToStatus(
+        myProfile: UserProfile,
+        status: StatusUpdate,
+        replyText: String,
+        onReplied: (chatId: String) -> Unit = {}
+    ) {
+        val clean = replyText.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val contact = Contact(
+                id = status.userId,
+                contactUid = status.userId,
+                handle = status.authorName.lowercase().replace(" ", "_"),
+                displayName = status.authorName
+            )
+            repository.getOrCreateDirectChat(myProfile, contact)
+                .onSuccess { chatId ->
+                    val chat = ChatThread(
+                        id = chatId,
+                        chatType = "direct",
+                        memberUids = listOf(myProfile.uid, status.userId).distinct()
+                    )
+                    repository.sendRichMessage(
+                        chat = chat,
+                        senderName = myProfile.displayName,
+                        draft = MessageContentDraft(
+                            messageType = "text",
+                            text = "رد على حالتك (${status.text.take(40)}): $clean"
+                        )
+                    )
+                    _events.tryEmit("تم إرسال الرد على الحالة")
+                    onReplied(chatId)
+                }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر إرسال الرد") }
         }
     }
 

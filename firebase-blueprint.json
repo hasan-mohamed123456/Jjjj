@@ -56,23 +56,27 @@
     },
     "ChatThread": {
       "title": "ChatThread",
-      "description": "Direct, self-notes, or group conversation thread.",
+      "description": "Direct, self-notes, group, broadcast channel, or secret chat thread.",
       "type": "object",
       "properties": {
-        "chatType": { "type": "string", "enum": ["direct", "self", "group"] },
-        "title": { "type": "string", "description": "Group or self-chat title" },
+        "chatType": { "type": "string", "enum": ["direct", "self", "group", "channel", "secret"] },
+        "title": { "type": "string", "description": "Group, channel, or self-chat title" },
+        "description": { "type": "string", "description": "Optional group or channel description" },
         "memberUids": { "type": "array", "description": "List of participant UIDs (max 25)" },
         "memberNames": { "type": "object", "description": "Map of UID to display name" },
         "memberPhotos": { "type": "object", "description": "Map of UID to photo URL" },
         "createdBy": { "type": "string", "description": "Creator UID" },
         "lastMessageText": { "type": "string", "description": "Latest message preview" },
         "lastMessageSenderId": { "type": "string", "description": "Sender UID of latest message" },
-        "lastMessageType": { "type": "string", "enum": ["text", "image", "call", "system"] },
+        "lastMessageType": { "type": "string", "enum": ["text", "image", "sticker", "audio", "poll", "file", "location", "contact", "call", "system"] },
         "lastMessageAt": { "type": "string", "format": "date-time", "description": "Timestamp of latest message" },
         "unreadCounts": { "type": "object", "description": "Map of UID to unread count" },
         "pinnedBy": { "type": "array", "description": "UIDs who pinned this chat" },
         "mutedBy": { "type": "array", "description": "UIDs who muted this chat" },
         "archivedBy": { "type": "array", "description": "UIDs who archived this chat" },
+        "pinnedMessageId": { "type": "string", "description": "Optional pinned message ID inside thread" },
+        "pinnedMessageText": { "type": "string", "description": "Optional pinned message snippet" },
+        "disappearingSeconds": { "type": "integer", "description": "Auto-destruct message timer in seconds (0 = off)" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
@@ -80,16 +84,31 @@
     },
     "ChatMessage": {
       "title": "ChatMessage",
-      "description": "Individual message inside a chat thread.",
+      "description": "Individual message inside a chat thread supporting text, images, custom stickers, voice notes, polls, files, locations, and contact cards.",
       "type": "object",
       "properties": {
         "chatId": { "type": "string", "description": "Parent chat ID" },
         "senderId": { "type": "string", "description": "Sender UID" },
         "senderName": { "type": "string", "description": "Sender display name" },
         "memberUids": { "type": "array", "description": "Denormalized member UIDs from parent chat" },
-        "messageType": { "type": "string", "enum": ["text", "image", "call", "system"] },
+        "messageType": { "type": "string", "enum": ["text", "image", "sticker", "audio", "poll", "file", "location", "contact", "call", "system"] },
         "text": { "type": "string", "description": "Message body text" },
-        "imageBase64": { "type": "string", "description": "Optional compressed JPEG base64 thumbnail" },
+        "imageBase64": { "type": "string", "description": "Optional compressed image or sticker base64" },
+        "audioBase64": { "type": "string", "description": "Optional voice note audio base64" },
+        "audioDurationSec": { "type": "integer", "description": "Voice note duration in seconds" },
+        "fileName": { "type": "string", "description": "Attachment filename" },
+        "fileSizeBytes": { "type": "integer", "description": "Attachment byte size" },
+        "pollQuestion": { "type": "string", "description": "Poll question text" },
+        "pollOptions": { "type": "array", "description": "Poll choice labels" },
+        "pollVotes": { "type": "object", "description": "Map of voter UID to selected option index" },
+        "locationLabel": { "type": "string", "description": "Location title or address" },
+        "locationLat": { "type": "number", "description": "Location latitude" },
+        "locationLng": { "type": "number", "description": "Location longitude" },
+        "sharedContactName": { "type": "string", "description": "Shared contact display name" },
+        "sharedContactHandle": { "type": "string", "description": "Shared contact handle" },
+        "forwardedFromName": { "type": "string", "description": "Original sender name if forwarded" },
+        "edited": { "type": "boolean", "description": "Whether message text was edited" },
+        "expiresAtMillis": { "type": "integer", "description": "Optional epoch millis when self-destruct message expires" },
         "replyToMessageId": { "type": "string", "description": "Optional quoted message ID" },
         "replyToSenderName": { "type": "string", "description": "Optional quoted sender name" },
         "replyToText": { "type": "string", "description": "Optional quoted text snippet" },
@@ -104,13 +123,16 @@
     },
     "StatusUpdate": {
       "title": "StatusUpdate",
-      "description": "24-hour status story shared with selected contacts.",
+      "description": "24-hour text, photo, or video status story shared with selected contacts.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Author UID" },
         "authorName": { "type": "string", "description": "Author display name" },
         "authorPhotoUrl": { "type": "string", "description": "Optional author photo URL" },
-        "text": { "type": "string", "description": "Status story text" },
+        "mediaType": { "type": "string", "enum": ["text", "image", "video"], "description": "Status media kind" },
+        "mediaBase64": { "type": "string", "description": "Optional compressed photo or video thumbnail base64" },
+        "videoUri": { "type": "string", "description": "Optional selected video content URI or URL" },
+        "text": { "type": "string", "description": "Status story text or caption" },
         "backgroundColorHex": { "type": "string", "description": "Hex background color" },
         "viewerUids": { "type": "array", "description": "List of UIDs allowed to view" },
         "seenBy": { "type": "array", "description": "List of UIDs who viewed" },
@@ -153,7 +175,7 @@
     },
     "/chats/{chatId}": {
       "schema": { "$ref": "#/entities/ChatThread" },
-      "description": "Direct, self, and group chat threads"
+      "description": "Direct, self, group, channel, and secret chat threads"
     },
     "/chats/{chatId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
@@ -161,7 +183,7 @@
     },
     "/statuses/{statusId}": {
       "schema": { "$ref": "#/entities/StatusUpdate" },
-      "description": "Status updates visible to viewerUids"
+      "description": "Text, photo, and video status updates visible to viewerUids"
     },
     "/calls/{callId}": {
       "schema": { "$ref": "#/entities/CallRecord" },

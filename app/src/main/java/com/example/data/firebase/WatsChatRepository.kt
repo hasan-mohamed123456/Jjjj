@@ -167,16 +167,19 @@ class WatsChatRepository(
                     .whereArrayContains("memberUids", uid)
                     .snapshots(MetadataChanges.INCLUDE)
                     .map { snapshot ->
+                        val nowMs = System.currentTimeMillis()
                         snapshot.documents.mapNotNull { doc ->
                             doc.toObject(
                                 ChatMessage::class.java,
                                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                             )?.copy(isPendingWrite = doc.metadata.hasPendingWrites())
-                        }.sortedWith(
-                            compareBy<ChatMessage> {
-                                it.createdAt ?: Timestamp(Long.MAX_VALUE / 1000L, 0)
-                            }.thenBy { it.id }
-                        )
+                        }
+                            .filter { it.expiresAtMillis == null || it.expiresAtMillis > nowMs }
+                            .sortedWith(
+                                compareBy<ChatMessage> {
+                                    it.createdAt ?: Timestamp(Long.MAX_VALUE / 1000L, 0)
+                                }.thenBy { it.id }
+                            )
                     }
             )
         )
@@ -250,7 +253,7 @@ class WatsChatRepository(
                 ) ?: UserProfile(uid = currentUser.uid)
                 val resolvedPhone = phone ?: profile.phoneNumber
                 val resolvedPhoto = pendingPhoto?.takeIf { it.length <= 65_000 } ?: profile.photoBase64
-                val resolvedName = pendingName?.take(80)?.takeIf { it.isNotBlank() && profile.displayName == "مستخدم واتس شات" }
+                val resolvedName = pendingName?.take(80)?.takeIf { it.isNotBlank() && (profile.displayName == "مستخدم واتس شات" || profile.displayName == "مستخدم واتس غرام") }
                     ?: profile.displayName
                 val updates = mutableMapOf<String, Any>(
                     "online" to true,
@@ -297,7 +300,7 @@ class WatsChatRepository(
                     ?: currentUser.displayName?.trim()?.take(80)?.takeIf { it.isNotEmpty() }
                     ?: currentUser.email?.substringBefore("@")?.take(80)?.takeIf { it.isNotEmpty() }
                     ?: phone?.take(30)?.takeIf { it.isNotEmpty() }
-                    ?: "مستخدم واتس شات"
+                    ?: "مستخدم واتس غرام"
                 val baseHandle = sanitizeHandle(
                     currentUser.email?.substringBefore("@")
                         ?: currentUser.displayName
@@ -316,7 +319,7 @@ class WatsChatRepository(
                 val photoUrl = currentUser.photoUrl?.toString()?.take(500)?.takeIf { it.isNotBlank() }
                 val photoBase64 = pendingPhoto?.takeIf { it.length <= 65_000 }
                 val email = currentUser.email?.take(150)?.takeIf { it.isNotBlank() }
-                val defaultAbout = "مرحباً! أستخدم واتس شات"
+                val defaultAbout = "مرحباً! أستخدم واتس غرام"
 
                 val userPayload = mutableMapOf<String, Any?>(
                     "uid" to currentUser.uid,
@@ -707,10 +710,58 @@ class WatsChatRepository(
         }
     }
 
+    override suspend fun createSecretChat(
+        userProfile: UserProfile,
+        contact: Contact,
+        disappearingSeconds: Long
+    ): Result<String> {
+        val path = "chats"
+        return try {
+            val activeUid = requireUserId()
+            val safeTimer = disappearingSeconds.coerceIn(10L, 604800L)
+            val docRef = db.collection("chats").document()
+            val photos = buildMap {
+                userProfile.photoUrl?.takeIf { it.isNotBlank() }?.let { put(activeUid, it) }
+                contact.photoUrl?.takeIf { it.isNotBlank() }?.let { put(contact.contactUid, it) }
+            }
+            val payload = mapOf(
+                "chatType" to "secret",
+                "title" to contact.displayName.trim().take(80),
+                "description" to "محادثة سرية ذاتية الاختفاء",
+                "memberUids" to listOf(activeUid, contact.contactUid),
+                "memberNames" to mapOf(
+                    activeUid to userProfile.displayName.ifBlank { "أنا" },
+                    contact.contactUid to contact.displayName
+                ),
+                "memberPhotos" to photos,
+                "createdBy" to activeUid,
+                "lastMessageText" to "🔒 بدأت المحادثة السرية (اختفاء تلقائي)",
+                "lastMessageSenderId" to activeUid,
+                "lastMessageType" to "system",
+                "lastMessageAt" to FieldValue.serverTimestamp(),
+                "unreadCounts" to mapOf(activeUid to 0L, contact.contactUid to 0L),
+                "pinnedBy" to emptyList<String>(),
+                "mutedBy" to emptyList<String>(),
+                "archivedBy" to emptyList<String>(),
+                "disappearingSeconds" to safeTimer,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.set(payload).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
     override suspend fun createGroupChat(
         userProfile: UserProfile,
         title: String,
-        selectedContacts: List<Contact>
+        selectedContacts: List<Contact>,
+        description: String
     ): Result<String> {
         val path = "chats"
         return try {
@@ -736,6 +787,7 @@ class WatsChatRepository(
             val payload = mapOf(
                 "chatType" to "group",
                 "title" to cleanTitle,
+                "description" to description.trim().take(300),
                 "memberUids" to memberUids,
                 "memberNames" to memberNames,
                 "memberPhotos" to memberPhotos,
@@ -757,6 +809,197 @@ class WatsChatRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun createChannelChat(
+        userProfile: UserProfile,
+        title: String,
+        description: String,
+        subscribers: List<Contact>
+    ): Result<String> {
+        val path = "chats"
+        return try {
+            val activeUid = requireUserId()
+            val cleanTitle = title.trim().take(80)
+            require(cleanTitle.isNotEmpty()) { "أدخل اسم القناة" }
+
+            val memberUids = (listOf(activeUid) + subscribers.map { it.contactUid })
+                .distinct()
+                .take(25)
+            val memberNames = buildMap {
+                put(activeUid, userProfile.displayName.ifBlank { "أنا" })
+                subscribers.forEach { put(it.contactUid, it.displayName) }
+            }
+            val docRef = db.collection("chats").document()
+            val payload = mapOf(
+                "chatType" to "channel",
+                "title" to cleanTitle,
+                "description" to description.trim().take(300),
+                "memberUids" to memberUids,
+                "memberNames" to memberNames,
+                "memberPhotos" to emptyMap<String, String>(),
+                "createdBy" to activeUid,
+                "lastMessageText" to "تم إنشاء قناة \"$cleanTitle\"",
+                "lastMessageSenderId" to activeUid,
+                "lastMessageType" to "system",
+                "lastMessageAt" to FieldValue.serverTimestamp(),
+                "unreadCounts" to memberUids.associateWith { 0L },
+                "pinnedBy" to emptyList<String>(),
+                "mutedBy" to emptyList<String>(),
+                "archivedBy" to emptyList<String>(),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.set(payload).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun addMembersToChat(chat: ChatThread, newContacts: List<Contact>): Result<Unit> {
+        val path = "chats/${chat.id}"
+        return try {
+            requireUserId()
+            if (newContacts.isEmpty()) return Result.success(Unit)
+            val updatedUids = (chat.memberUids + newContacts.map { it.contactUid }).distinct().take(25)
+            val updatedNames = chat.memberNames.toMutableMap().apply {
+                newContacts.forEach { put(it.contactUid, it.displayName) }
+            }
+            val updatedPhotos = chat.memberPhotos.toMutableMap().apply {
+                newContacts.forEach { c ->
+                    c.photoUrl?.takeIf { it.isNotBlank() }?.let { put(c.contactUid, it) }
+                }
+            }
+            val updatedUnread = chat.unreadCounts.toMutableMap().apply {
+                newContacts.forEach { putIfAbsent(it.contactUid, 0L) }
+            }
+            db.collection("chats").document(chat.id).update(
+                mapOf(
+                    "memberUids" to updatedUids,
+                    "memberNames" to updatedNames,
+                    "memberPhotos" to updatedPhotos,
+                    "unreadCounts" to updatedUnread,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun updateChatMetadata(
+        chat: ChatThread,
+        title: String,
+        description: String,
+        disappearingSeconds: Long
+    ): Result<Unit> {
+        val path = "chats/${chat.id}"
+        return try {
+            requireUserId()
+            db.collection("chats").document(chat.id).update(
+                mapOf(
+                    "title" to title.trim().take(80),
+                    "description" to description.trim().take(300),
+                    "disappearingSeconds" to disappearingSeconds.coerceIn(0L, 604800L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun setChatDisappearingTimer(chat: ChatThread, seconds: Long): Result<Unit> {
+        val path = "chats/${chat.id}"
+        return try {
+            requireUserId()
+            db.collection("chats").document(chat.id).update(
+                mapOf(
+                    "disappearingSeconds" to seconds.coerceIn(0L, 604800L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun pinChatMessage(chat: ChatThread, message: ChatMessage?): Result<Unit> {
+        val path = "chats/${chat.id}"
+        return try {
+            requireUserId()
+            val snippet = message?.let {
+                when {
+                    it.text.isNotBlank() -> it.text.take(180)
+                    !it.pollQuestion.isNullOrBlank() -> "📊 ${it.pollQuestion}"
+                    !it.audioBase64.isNullOrBlank() -> "🎤 رسالة صوتية"
+                    !it.fileName.isNullOrBlank() -> "📎 ${it.fileName}"
+                    !it.imageBase64.isNullOrBlank() -> if (it.messageType == "sticker") "✨ ملصق" else "📷 صورة"
+                    else -> "رسالة مثبّتة"
+                }
+            } ?: ""
+            db.collection("chats").document(chat.id).update(
+                mapOf(
+                    "pinnedMessageId" to (message?.id ?: ""),
+                    "pinnedMessageText" to snippet.take(300),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun clearChatMessages(chat: ChatThread): Result<Unit> {
+        val path = "chats/${chat.id}"
+        return try {
+            val uid = requireUserId()
+            val msgsSnap = db.collection("chats").document(chat.id)
+                .collection("messages")
+                .whereEqualTo("senderId", uid)
+                .get()
+                .await()
+            val batch = db.batch()
+            msgsSnap.documents.take(400).forEach { doc -> batch.delete(doc.reference) }
+            batch.update(
+                db.collection("chats").document(chat.id),
+                mapOf(
+                    "lastMessageText" to "تم مسح سجل الدردشة",
+                    "lastMessageSenderId" to uid,
+                    "lastMessageType" to "system",
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "unreadCounts" to chat.memberUids.associateWith { 0L },
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -853,20 +1096,65 @@ class WatsChatRepository(
         imageBase64: String?,
         replyTo: ChatMessage?,
         customMessageId: String?
+    ): Result<Unit> = sendRichMessage(
+        chat = chat,
+        senderName = senderName,
+        draft = MessageContentDraft(
+            messageType = if (!imageBase64.isNullOrBlank()) "image" else "text",
+            text = text,
+            imageBase64 = imageBase64
+        ),
+        replyTo = replyTo,
+        customMessageId = customMessageId
+    )
+
+    override suspend fun sendRichMessage(
+        chat: ChatThread,
+        senderName: String,
+        draft: MessageContentDraft,
+        replyTo: ChatMessage?,
+        customMessageId: String?
     ): Result<Unit> {
         val path = "chats/${chat.id}/messages"
         return try {
             val uid = requireUserId()
-            val cleanText = text.trim().take(4000)
-            val cleanImage = imageBase64?.takeIf { it.isNotBlank() && it.length <= 120000 }
-            require(cleanText.isNotEmpty() || cleanImage != null) { "الرسالة فارغة" }
+            val cleanText = draft.text.trim().take(4000)
+            val cleanImage = draft.imageBase64?.takeIf { it.isNotBlank() && it.length <= 120_000 }
+            val cleanAudio = draft.audioBase64?.takeIf { it.isNotBlank() && it.length <= 180_000 }
+            val cleanFile = draft.fileName?.trim()?.take(160)?.takeIf { it.isNotEmpty() }
+            val cleanPollQ = draft.pollQuestion?.trim()?.take(250)?.takeIf { it.isNotEmpty() }
+            val cleanPollOpts = draft.pollOptions.map { it.trim().take(80) }.filter { it.isNotEmpty() }.take(10)
+            val cleanLocLabel = draft.locationLabel?.trim()?.take(200)?.takeIf { it.isNotEmpty() }
+            val cleanContactName = draft.sharedContactName?.trim()?.take(80)?.takeIf { it.isNotEmpty() }
+            val cleanContactHandle = draft.sharedContactHandle?.trim()?.take(35)?.takeIf { it.isNotEmpty() }
 
-            val messageType = if (cleanImage != null) "image" else "text"
-            val previewText = when {
-                cleanImage != null && cleanText.isNotEmpty() -> "📷 $cleanText"
-                cleanImage != null -> "📷 صورة"
+            val messageType = when {
+                draft.messageType == "sticker" && cleanImage != null -> "sticker"
+                cleanPollQ != null && cleanPollOpts.size >= 2 -> "poll"
+                cleanAudio != null -> "audio"
+                cleanFile != null -> "file"
+                cleanLocLabel != null -> "location"
+                cleanContactName != null -> "contact"
+                cleanImage != null -> "image"
+                else -> "text"
+            }
+
+            require(messageType != "text" || cleanText.isNotEmpty()) { "الرسالة فارغة" }
+
+            val previewText = when (messageType) {
+                "sticker" -> if (cleanText.isNotEmpty()) "✨ ملصق: $cleanText" else "✨ ملصق"
+                "poll" -> "📊 استطلاع: $cleanPollQ"
+                "audio" -> "🎤 رسالة صوتية (${draft.audioDurationSec} ث)"
+                "file" -> "📎 ملف: $cleanFile"
+                "location" -> "📍 موقع: $cleanLocLabel"
+                "contact" -> "👤 جهة اتصال: $cleanContactName"
+                "image" -> if (cleanText.isNotEmpty()) "📷 $cleanText" else "📷 صورة"
                 else -> cleanText
             }.take(500)
+
+            val expiresAt = if (chat.disappearingSeconds > 0L) {
+                System.currentTimeMillis() + chat.disappearingSeconds * 1000L
+            } else null
 
             val messagesCollection = db.collection("chats").document(chat.id).collection("messages")
             val msgRef = if (!customMessageId.isNullOrBlank()) {
@@ -882,12 +1170,33 @@ class WatsChatRepository(
                 "messageType" to messageType,
                 "text" to cleanText,
                 "imageBase64" to cleanImage,
+                "audioBase64" to cleanAudio,
+                "audioDurationSec" to if (cleanAudio != null) draft.audioDurationSec.coerceIn(0L, 300L) else null,
+                "fileName" to cleanFile,
+                "fileSizeBytes" to if (cleanFile != null) draft.fileSizeBytes.coerceIn(0L, 104_857_600L) else null,
+                "pollQuestion" to cleanPollQ,
+                "pollOptions" to if (cleanPollQ != null) cleanPollOpts else null,
+                "pollVotes" to if (cleanPollQ != null) emptyMap<String, Long>() else null,
+                "locationLabel" to cleanLocLabel,
+                "locationLat" to draft.locationLat,
+                "locationLng" to draft.locationLng,
+                "sharedContactName" to cleanContactName,
+                "sharedContactHandle" to cleanContactHandle,
+                "forwardedFromName" to draft.forwardedFromName?.trim()?.take(80)?.takeIf { it.isNotEmpty() },
+                "edited" to false,
+                "expiresAtMillis" to expiresAt,
                 "replyToMessageId" to replyTo?.id?.take(128),
                 "replyToSenderName" to replyTo?.senderName?.take(80),
                 "replyToText" to replyTo?.let {
-                    if (it.deleted) "تم حذف هذه الرسالة"
-                    else if (it.text.isNotBlank()) it.text.take(300)
-                    else "📷 صورة"
+                    when {
+                        it.deleted -> "تم حذف هذه الرسالة"
+                        it.text.isNotBlank() -> it.text.take(300)
+                        !it.pollQuestion.isNullOrBlank() -> "📊 ${it.pollQuestion}"
+                        !it.audioBase64.isNullOrBlank() -> "🎤 رسالة صوتية"
+                        !it.fileName.isNullOrBlank() -> "📎 ${it.fileName}"
+                        it.messageType == "sticker" -> "✨ ملصق"
+                        else -> "📷 صورة"
+                    }
                 },
                 "reactions" to emptyMap<String, String>(),
                 "readBy" to listOf(uid),
@@ -920,6 +1229,56 @@ class WatsChatRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun editMessage(chatId: String, message: ChatMessage, newText: String): Result<Unit> {
+        val path = "chats/$chatId/messages/${message.id}"
+        return try {
+            val uid = requireUserId()
+            check(message.senderId == uid) { "يمكنك تعديل رسائلك فقط" }
+            val clean = newText.trim().take(4000)
+            require(clean.isNotEmpty()) { "أدخل نصاً صالحاً" }
+            db.collection("chats").document(chatId)
+                .collection("messages").document(message.id)
+                .update(
+                    mapOf(
+                        "text" to clean,
+                        "edited" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun votePoll(chatId: String, message: ChatMessage, optionIndex: Int): Result<Unit> {
+        val path = "chats/$chatId/messages/${message.id}"
+        return try {
+            val uid = requireUserId()
+            if (optionIndex !in message.pollOptions.indices) return Result.success(Unit)
+            val updatedVotes = message.pollVotes.toMutableMap().apply {
+                put(uid, optionIndex.toLong())
+            }
+            db.collection("chats").document(chatId)
+                .collection("messages").document(message.id)
+                .update(
+                    mapOf(
+                        "pollVotes" to updatedVotes,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -1003,12 +1362,41 @@ class WatsChatRepository(
         text: String,
         backgroundColorHex: String,
         contacts: List<Contact>
+    ): Result<Unit> = postRichStatus(
+        userProfile = userProfile,
+        text = text,
+        backgroundColorHex = backgroundColorHex,
+        contacts = contacts,
+        mediaType = "text",
+        mediaBase64 = null,
+        videoUri = null
+    )
+
+    override suspend fun postRichStatus(
+        userProfile: UserProfile,
+        text: String,
+        backgroundColorHex: String,
+        contacts: List<Contact>,
+        mediaType: String,
+        mediaBase64: String?,
+        videoUri: String?
     ): Result<Unit> {
         val path = "statuses"
         return try {
             val uid = requireUserId()
-            val cleanText = text.trim().take(500)
-            require(cleanText.isNotEmpty()) { "أدخل نص الحالة" }
+            val cleanMediaType = when (mediaType) {
+                "image", "video" -> mediaType
+                else -> "text"
+            }
+            val cleanMedia = mediaBase64?.takeIf { it.isNotBlank() && it.length <= 120_000 }
+            val cleanVideo = videoUri?.takeIf { it.isNotBlank() }?.take(600)
+            val fallbackText = when (cleanMediaType) {
+                "video" -> "🎥 حالة فيديو"
+                "image" -> "📷 حالة صورة"
+                else -> ""
+            }
+            val cleanText = text.trim().take(500).ifEmpty { fallbackText }
+            require(cleanText.isNotEmpty()) { "أدخل نص الحالة أو اختر وسائط" }
             val viewerUids = (listOf(uid) + contacts.filter { !it.blocked }.map { it.contactUid })
                 .distinct()
                 .take(50)
@@ -1016,6 +1404,9 @@ class WatsChatRepository(
                 "userId" to uid,
                 "authorName" to userProfile.displayName.trim().take(80).ifEmpty { "أنا" },
                 "authorPhotoUrl" to userProfile.photoUrl?.take(500)?.takeIf { it.isNotBlank() },
+                "mediaType" to cleanMediaType,
+                "mediaBase64" to cleanMedia,
+                "videoUri" to cleanVideo,
                 "text" to cleanText,
                 "backgroundColorHex" to backgroundColorHex,
                 "viewerUids" to viewerUids,

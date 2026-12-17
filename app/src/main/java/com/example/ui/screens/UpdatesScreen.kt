@@ -1,5 +1,12 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import android.widget.MediaController
+import android.widget.VideoView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,6 +20,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -20,26 +28,39 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlayCircleFilled
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -48,27 +69,38 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.data.model.ChatThread
 import com.example.data.model.Contact
 import com.example.data.model.StatusUpdate
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.ui.components.UserAvatar
+import com.example.ui.components.compressUriToBase64
+import com.example.ui.components.decodeBase64ToBitmap
+import com.example.ui.components.extractVideoThumbnailBase64
 import com.example.ui.components.formatChatTimestamp
 import com.example.ui.theme.LocalWatsChatColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val StatusColorPalette = listOf(
     "#008069",
@@ -86,11 +118,27 @@ fun UpdatesScreen(
     userProfile: UserProfile?,
     contacts: List<Contact>,
     statusesState: UiState<List<StatusUpdate>>,
+    channels: List<ChatThread> = emptyList(),
     isBusy: Boolean,
     showComposerExternal: Boolean,
     onDismissComposerExternal: () -> Unit,
     onOpenComposer: () -> Unit,
-    onPostStatus: (UserProfile, String, String, List<Contact>, () -> Unit) -> Unit,
+    onPostStatus: (UserProfile, String, String, List<Contact>, () -> Unit) -> Unit = { _, _, _, _, _ -> },
+    onPostRichStatus: (
+        profile: UserProfile,
+        text: String,
+        colorHex: String,
+        contacts: List<Contact>,
+        mediaType: String,
+        mediaBase64: String?,
+        videoUri: String?,
+        onPosted: () -> Unit
+    ) -> Unit = { profile, text, hex, list, _, _, _, done ->
+        onPostStatus(profile, text, hex, list, done)
+    },
+    onReplyToStatus: (UserProfile, StatusUpdate, String) -> Unit = { _, _, _ -> },
+    onOpenChannel: (String) -> Unit = {},
+    onOpenCreateChannel: () -> Unit = {},
     onMarkSeen: (StatusUpdate) -> Unit,
     onDeleteStatus: (String) -> Unit
 ) {
@@ -179,6 +227,7 @@ fun UpdatesScreen(
                                 UserAvatar(
                                     name = userProfile?.displayName ?: "حالتي",
                                     photoUrl = userProfile?.photoUrl,
+                                    photoBase64 = userProfile?.photoBase64,
                                     hasUnseenStatus = latestMine != null,
                                     size = 54.dp
                                 )
@@ -209,7 +258,12 @@ fun UpdatesScreen(
                                 )
                                 Text(
                                     text = if (latestMine != null) {
-                                        "${myStatuses.size} حالة • ${formatChatTimestamp(latestMine.createdAt)}"
+                                        val mediaTag = when (latestMine.mediaType) {
+                                            "video" -> "🎬 فيديو"
+                                            "image" -> "📷 صورة"
+                                            else -> "نص"
+                                        }
+                                        "${myStatuses.size} حالة ($mediaTag) • ${formatChatTimestamp(latestMine.createdAt)}"
                                     } else {
                                         stringResource(R.string.add_status_hint)
                                     },
@@ -217,10 +271,8 @@ fun UpdatesScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            if (latestMine != null) {
-                                IconButton(onClick = onOpenComposer) {
-                                    Icon(Icons.Filled.Add, contentDescription = "حالة جديدة")
-                                }
+                            IconButton(onClick = onOpenComposer) {
+                                Icon(Icons.Filled.Add, contentDescription = "حالة جديدة")
                             }
                         }
                     }
@@ -281,16 +333,77 @@ fun UpdatesScreen(
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 20.dp)
+                                    .padding(horizontal = 16.dp, vertical = 14.dp)
                             ) {
                                 Text(
-                                    text = "ستظهر هنا حالات أصدقائك خلال آخر 24 ساعة فور إضافتهم في جهات اتصالك.",
+                                    text = "ستظهر هنا حالات أصدقائك (صور، فيديو، أو نصوص) خلال آخر 24 ساعة.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(18.dp)
+                                    modifier = Modifier.padding(16.dp)
                                 )
                             }
+                        }
+                    }
+
+                    // Channels Section (Telegram + WhatsApp Updates blend)
+                    item {
+                        HorizontalDivider(color = watsColors.divider, modifier = Modifier.padding(top = 8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "القنوات والاشتراكات",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            TextButton(
+                                onClick = onOpenCreateChannel,
+                                modifier = Modifier.testTag("updates_create_channel_button")
+                            ) {
+                                Icon(Icons.Filled.Campaign, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("إنشاء قناة")
+                            }
+                        }
+                    }
+
+                    if (channels.isEmpty()) {
+                        item {
+                            Text(
+                                text = "أنشئ قناة لنشر أخبارك ومنشوراتك لجمهورك مباشرة.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
+                    } else {
+                        items(channels, key = { "ch_${it.id}" }) { ch ->
+                            ListItem(
+                                headlineContent = { Text(ch.title.ifBlank { "قناة" }) },
+                                supportingContent = {
+                                    Text(
+                                        ch.lastMessageText.ifBlank { ch.description.ifBlank { "${ch.memberUids.size} مشترك" } },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                leadingContent = {
+                                    UserAvatar(name = ch.title, isChannel = true, size = 46.dp)
+                                },
+                                trailingContent = {
+                                    Text(
+                                        text = "${ch.memberUids.size} مشترك",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                modifier = Modifier.clickable { onOpenChannel(ch.id) }
+                            )
                         }
                     }
                 }
@@ -302,8 +415,8 @@ fun UpdatesScreen(
         StatusComposerSheet(
             isBusy = isBusy,
             onDismiss = onDismissComposerExternal,
-            onPublish = { text, hex ->
-                onPostStatus(userProfile, text, hex, contacts) {
+            onPublish = { text, hex, mediaType, mediaBase64, videoUri ->
+                onPostRichStatus(userProfile, text, hex, contacts, mediaType, mediaBase64, videoUri) {
                     onDismissComposerExternal()
                 }
             }
@@ -317,6 +430,13 @@ fun UpdatesScreen(
             onDismiss = { viewingStatus = null },
             onDelete = {
                 onDeleteStatus(status.id)
+                viewingStatus = null
+            },
+            onSendReply = { replyText ->
+                val p = userProfile
+                if (p != null) {
+                    onReplyToStatus(p, status, replyText)
+                }
                 viewingStatus = null
             }
         )
@@ -348,11 +468,17 @@ private fun StatusRowItem(
                 text = status.authorName,
                 style = MaterialTheme.typography.titleMedium
             )
+            val prefix = when (status.mediaType) {
+                "video" -> "🎬 فيديو • "
+                "image" -> "📷 صورة • "
+                else -> ""
+            }
             Text(
-                text = "${formatChatTimestamp(status.createdAt)} • ${status.text}",
+                text = "${formatChatTimestamp(status.createdAt)} • $prefix${status.text}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -363,75 +489,211 @@ private fun StatusRowItem(
 private fun StatusComposerSheet(
     isBusy: Boolean,
     onDismiss: () -> Unit,
-    onPublish: (String, String) -> Unit
+    onPublish: (text: String, hex: String, mediaType: String, mediaBase64: String?, videoUri: String?) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var statusMode by remember { mutableStateOf("text") }
     var statusText by remember { mutableStateOf("") }
     var selectedHex by remember { mutableStateOf(StatusColorPalette.first()) }
+    var mediaBase64 by remember { mutableStateOf<String?>(null) }
+    var pickedVideoUri by remember { mutableStateOf<String?>(null) }
+    var mediaError by remember { mutableStateOf<String?>(null) }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val b64 = compressUriToBase64(context, uri)
+                if (b64 != null) {
+                    statusMode = "image"
+                    mediaBase64 = b64
+                    pickedVideoUri = null
+                    mediaError = null
+                } else {
+                    mediaError = "تعذر معالجة الصورة المختارة"
+                }
+            }
+        }
+    }
+
+    val videoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val thumb = extractVideoThumbnailBase64(context, uri)
+                statusMode = "video"
+                mediaBase64 = thumb
+                pickedVideoUri = uri.toString()
+                mediaError = null
+            }
+        }
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp)
         ) {
             Text(
-                text = "إنشاء حالة جديدة",
+                text = "إنشاء حالة جديدة (نص / صورة / فيديو)",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // Color Preview Card
+            // Media Type Mode Chips
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = statusMode == "text",
+                    onClick = {
+                        statusMode = "text"
+                        mediaBase64 = null
+                        pickedVideoUri = null
+                    },
+                    label = { Text("نص") },
+                    leadingIcon = { Icon(Icons.Filled.TextFields, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("status_mode_text")
+                )
+                FilterChip(
+                    selected = statusMode == "image",
+                    onClick = {
+                        imagePicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    label = { Text("صورة") },
+                    leadingIcon = { Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("status_mode_image")
+                )
+                FilterChip(
+                    selected = statusMode == "video",
+                    onClick = {
+                        videoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                        )
+                    },
+                    label = { Text("فيديو") },
+                    leadingIcon = { Icon(Icons.Filled.Videocam, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("status_mode_video")
+                )
+            }
+
+            if (mediaError != null) {
+                Text(
+                    text = mediaError.orEmpty(),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Preview Card
             Surface(
                 color = parseHexColor(selectedHex),
                 shape = RoundedCornerShape(20.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(140.dp)
+                    .height(170.dp)
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(20.dp)
+                Box(contentAlignment = Alignment.Center) {
+                    val bmp = remember(mediaBase64) { mediaBase64?.let { decodeBase64ToBitmap(it) } }
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "معاينة الوسائط",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.25f))
+                        )
+                    }
+                    if (statusMode == "video") {
+                        Icon(
+                            imageVector = Icons.Filled.PlayCircleFilled,
+                            contentDescription = "فيديو الحالة",
+                            tint = Color.White,
+                            modifier = Modifier.size(54.dp)
+                        )
+                    }
+                    if (statusMode == "text" || statusText.isNotBlank()) {
+                        Text(
+                            text = statusText.ifBlank { "اكتب ما يدور في ذهنك..." },
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .align(if (statusMode == "text") Alignment.Center else Alignment.BottomCenter)
+                                .padding(16.dp)
+                        )
+                    }
+                }
+            }
+
+            if (statusMode == "text") {
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
-                    Text(
-                        text = statusText.ifBlank { "اكتب ما يدور في ذهنك..." },
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleLarge,
-                        textAlign = TextAlign.Center
-                    )
+                    StatusColorPalette.forEach { hex ->
+                        val selected = selectedHex == hex
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(parseHexColor(hex))
+                                .border(
+                                    width = if (selected) 3.dp else 0.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                    shape = CircleShape
+                                )
+                                .clickable { selectedHex = hex }
+                        )
+                    }
+                }
+            } else {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            val type = if (statusMode == "video") {
+                                ActivityResultContracts.PickVisualMedia.VideoOnly
+                            } else {
+                                ActivityResultContracts.PickVisualMedia.ImageOnly
+                            }
+                            if (statusMode == "video") {
+                                videoPicker.launch(PickVisualMediaRequest(type))
+                            } else {
+                                imagePicker.launch(PickVisualMediaRequest(type))
+                            }
+                        }
+                    ) {
+                        Text(if (statusMode == "video") "اختيار فيديو آخر" else "اختيار صورة أخرى")
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                StatusColorPalette.forEach { hex ->
-                    val selected = selectedHex == hex
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(parseHexColor(hex))
-                            .border(
-                                width = if (selected) 3.dp else 0.dp,
-                                color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
-                                shape = CircleShape
-                            )
-                            .clickable { selectedHex = hex }
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             OutlinedTextField(
                 value = statusText,
                 onValueChange = { if (it.length <= 500) statusText = it },
-                label = { Text("نص الحالة") },
+                label = { Text(if (statusMode == "text") "نص الحالة" else "تعليق على الحالة (اختياري)") },
                 maxLines = 4,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
@@ -441,9 +703,21 @@ private fun StatusComposerSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            val canPublish = when (statusMode) {
+                "text" -> statusText.isNotBlank()
+                "image" -> !mediaBase64.isNullOrBlank()
+                "video" -> !pickedVideoUri.isNullOrBlank() || !mediaBase64.isNullOrBlank()
+                else -> false
+            }
+
             Button(
-                onClick = { onPublish(statusText, selectedHex) },
-                enabled = !isBusy && statusText.isNotBlank(),
+                onClick = {
+                    val caption = statusText.ifBlank {
+                        if (statusMode == "video") "حالة فيديو" else "حالة مصورة"
+                    }
+                    onPublish(caption, selectedHex, statusMode, mediaBase64, pickedVideoUri)
+                },
+                enabled = !isBusy && canPublish,
                 shape = RoundedCornerShape(24.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -469,17 +743,24 @@ private fun StatusViewerDialog(
     status: StatusUpdate,
     isMine: Boolean,
     onDismiss: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onSendReply: (String) -> Unit
 ) {
     var progress by remember { mutableFloatStateOf(0f) }
+    var replyText by remember { mutableStateOf("") }
 
     LaunchedEffect(status.id) {
+        val totalMs = if (status.mediaType == "video") 12000L else 6000L
         val steps = 100
+        val stepDelay = totalMs / steps
         for (i in 1..steps) {
-            delay(50L)
+            delay(stepDelay)
+            if (replyText.isNotEmpty()) continue
             progress = i / steps.toFloat()
         }
-        onDismiss()
+        if (replyText.isEmpty()) {
+            onDismiss()
+        }
     }
 
     Dialog(
@@ -491,6 +772,7 @@ private fun StatusViewerDialog(
                 .fillMaxSize()
                 .background(parseHexColor(status.backgroundColorHex))
                 .windowInsetsPadding(WindowInsets.safeDrawing)
+                .imePadding()
                 .padding(20.dp)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -550,31 +832,162 @@ private fun StatusViewerDialog(
                         .fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = status.text,
-                        color = Color.White,
-                        style = MaterialTheme.typography.headlineSmall,
-                        textAlign = TextAlign.Center
-                    )
+                    when (status.mediaType) {
+                        "video" -> {
+                            val thumbBmp = remember(status.mediaBase64) {
+                                status.mediaBase64?.let { decodeBase64ToBitmap(it) }
+                            }
+                            if (thumbBmp != null) {
+                                Image(
+                                    bitmap = thumbBmp.asImageBitmap(),
+                                    contentDescription = "معاينة الفيديو",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(16.dp))
+                                )
+                            }
+                            if (!status.videoUri.isNullOrBlank()) {
+                                AndroidView(
+                                    factory = { ctx ->
+                                        VideoView(ctx).apply {
+                                            try {
+                                                val ctrl = MediaController(ctx)
+                                                ctrl.setAnchorView(this)
+                                                setMediaController(ctrl)
+                                                setVideoURI(Uri.parse(status.videoUri))
+                                                setOnPreparedListener { mp ->
+                                                    mp.isLooping = true
+                                                    start()
+                                                }
+                                                setOnErrorListener { _, _, _ -> true }
+                                            } catch (_: Exception) {
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(16.dp))
+                                )
+                            }
+                            if (status.text.isNotBlank()) {
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.55f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(14.dp)
+                                ) {
+                                    Text(
+                                        text = status.text,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+                        "image" -> {
+                            val bmp = remember(status.mediaBase64) {
+                                status.mediaBase64?.let { decodeBase64ToBitmap(it) }
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = status.text,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(18.dp))
+                                    )
+                                }
+                                if (status.text.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Text(
+                                        text = status.text,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                        else -> {
+                            Text(
+                                text = status.text,
+                                color = Color.White,
+                                style = MaterialTheme.typography.headlineSmall,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Visibility,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "${status.seenBy.size} مشاهدة",
-                        color = Color.White.copy(alpha = 0.9f),
-                        style = MaterialTheme.typography.labelLarge
-                    )
+                if (!isMine) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = replyText,
+                            onValueChange = { replyText = it },
+                            placeholder = { Text("رد على الحالة...", color = Color.White.copy(alpha = 0.7f)) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(24.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = Color.White,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.5f)
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("status_reply_input")
+                        )
+                        Surface(
+                            onClick = { if (replyText.isNotBlank()) onSendReply(replyText) },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("send_status_reply_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "إرسال الرد",
+                                    tint = Color.White
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Visibility,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "${status.seenBy.size} مشاهدة",
+                            color = Color.White.copy(alpha = 0.9f),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                 }
             }
         }

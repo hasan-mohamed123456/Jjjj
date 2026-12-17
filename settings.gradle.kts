@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "WatsChat"
+rootProject.name = "WatsGram"
 
 include(":app")

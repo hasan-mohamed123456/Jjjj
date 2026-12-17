@@ -4,9 +4,11 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.firebase.ChatDataSource
+import com.example.data.firebase.MessageContentDraft
 import com.example.data.local.LocalChatDataSource
 import com.example.data.model.ChatMessage
 import com.example.data.model.ChatThread
+import com.example.data.model.Contact
 import com.example.data.model.UiState
 import com.example.data.network.WebSocketChatClient
 import com.example.data.network.WebSocketStatusInfo
@@ -212,22 +214,180 @@ class ChatDetailViewModel(
     }
 
     fun sendImage(chatThread: ChatThread, senderName: String, caption: String, imageBase64: String) {
+        sendRichDraft(
+            chatThread = chatThread,
+            senderName = senderName,
+            draft = MessageContentDraft(
+                messageType = "image",
+                text = caption.trim(),
+                imageBase64 = imageBase64
+            )
+        )
+    }
+
+    fun sendSticker(chatThread: ChatThread, senderName: String, stickerBase64: String, label: String = "") {
+        sendRichDraft(
+            chatThread = chatThread,
+            senderName = senderName,
+            draft = MessageContentDraft(
+                messageType = "sticker",
+                text = label.trim(),
+                imageBase64 = stickerBase64
+            )
+        )
+    }
+
+    fun sendAudio(chatThread: ChatThread, senderName: String, audioBase64: String, durationSec: Long) {
+        sendRichDraft(
+            chatThread = chatThread,
+            senderName = senderName,
+            draft = MessageContentDraft(
+                messageType = "audio",
+                audioBase64 = audioBase64,
+                audioDurationSec = durationSec
+            )
+        )
+    }
+
+    fun sendPoll(chatThread: ChatThread, senderName: String, question: String, options: List<String>) {
+        sendRichDraft(
+            chatThread = chatThread,
+            senderName = senderName,
+            draft = MessageContentDraft(
+                messageType = "poll",
+                pollQuestion = question,
+                pollOptions = options
+            )
+        )
+    }
+
+    fun sendFile(chatThread: ChatThread, senderName: String, fileName: String, sizeBytes: Long) {
+        sendRichDraft(
+            chatThread = chatThread,
+            senderName = senderName,
+            draft = MessageContentDraft(
+                messageType = "file",
+                fileName = fileName,
+                fileSizeBytes = sizeBytes
+            )
+        )
+    }
+
+    fun sendLocation(chatThread: ChatThread, senderName: String, label: String, lat: Double?, lng: Double?) {
+        sendRichDraft(
+            chatThread = chatThread,
+            senderName = senderName,
+            draft = MessageContentDraft(
+                messageType = "location",
+                locationLabel = label,
+                locationLat = lat,
+                locationLng = lng
+            )
+        )
+    }
+
+    fun sendContactCard(chatThread: ChatThread, senderName: String, contactName: String, contactHandle: String) {
+        sendRichDraft(
+            chatThread = chatThread,
+            senderName = senderName,
+            draft = MessageContentDraft(
+                messageType = "contact",
+                sharedContactName = contactName,
+                sharedContactHandle = contactHandle
+            )
+        )
+    }
+
+    private fun sendRichDraft(chatThread: ChatThread, senderName: String, draft: MessageContentDraft) {
         if (_isSending.value) return
         val reply = _replyingTo.value
         viewModelScope.launch {
             _isSending.value = true
-            repository.sendMessage(
+            repository.sendRichMessage(
                 chat = chatThread,
                 senderName = senderName,
-                text = caption.trim(),
-                imageBase64 = imageBase64,
+                draft = draft,
                 replyTo = reply
             ).onSuccess {
                 _replyingTo.value = null
             }.onFailure {
-                _events.tryEmit(it.localizedMessage ?: "تعذر إرسال الصورة")
+                _events.tryEmit(it.localizedMessage ?: "تعذر إرسال المحتوى")
             }
             _isSending.value = false
+        }
+    }
+
+    fun forwardMessage(targetChat: ChatThread, senderName: String, source: ChatMessage) {
+        viewModelScope.launch {
+            val draft = MessageContentDraft(
+                messageType = source.messageType,
+                text = source.text,
+                imageBase64 = source.imageBase64,
+                audioBase64 = source.audioBase64,
+                audioDurationSec = source.audioDurationSec,
+                fileName = source.fileName,
+                fileSizeBytes = source.fileSizeBytes,
+                pollQuestion = source.pollQuestion,
+                pollOptions = source.pollOptions,
+                locationLabel = source.locationLabel,
+                locationLat = source.locationLat,
+                locationLng = source.locationLng,
+                sharedContactName = source.sharedContactName,
+                sharedContactHandle = source.sharedContactHandle,
+                forwardedFromName = source.senderName
+            )
+            repository.sendRichMessage(targetChat, senderName, draft)
+                .onSuccess { _events.tryEmit("تمت إعادة التوجيه بنجاح") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر إعادة التوجيه") }
+        }
+    }
+
+    fun editMessage(message: ChatMessage, newText: String) {
+        viewModelScope.launch {
+            repository.editMessage(chatId, message, newText)
+                .onSuccess { _events.tryEmit("تم تعديل الرسالة") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر تعديل الرسالة") }
+        }
+    }
+
+    fun votePoll(message: ChatMessage, optionIndex: Int) {
+        viewModelScope.launch {
+            repository.votePoll(chatId, message, optionIndex)
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر تسجيل التصويت") }
+        }
+    }
+
+    fun pinMessage(chatThread: ChatThread, message: ChatMessage?) {
+        viewModelScope.launch {
+            repository.pinChatMessage(chatThread, message)
+                .onSuccess {
+                    _events.tryEmit(if (message != null) "تم تثبيت الرسالة في المحادثة" else "تم إلغاء تثبيت الرسالة")
+                }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر التثبيت") }
+        }
+    }
+
+    fun setDisappearingTimer(chatThread: ChatThread, seconds: Long) {
+        viewModelScope.launch {
+            repository.setChatDisappearingTimer(chatThread, seconds)
+                .onSuccess { _events.tryEmit("تم تحديث مؤقت الاختفاء التلقائي") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر تحديث المؤقت") }
+        }
+    }
+
+    fun addMembers(chatThread: ChatThread, contacts: List<Contact>) {
+        viewModelScope.launch {
+            repository.addMembersToChat(chatThread, contacts)
+                .onSuccess { _events.tryEmit("تمت إضافة الأعضاء بنجاح") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر إضافة الأعضاء") }
+        }
+    }
+
+    fun clearChat(chatThread: ChatThread) {
+        viewModelScope.launch {
+            repository.clearChatMessages(chatThread)
+                .onSuccess { _events.tryEmit("تم مسح سجل المحادثة") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر مسح المحادثة") }
         }
     }
 

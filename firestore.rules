@@ -68,9 +68,14 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidMessageType(t) {
+      return t in ['text', 'image', 'sticker', 'audio', 'poll', 'file', 'location', 'contact', 'call', 'system'];
+    }
+
     function isValidChat(data) {
-      return data.chatType in ['direct', 'self', 'group'] &&
+      return data.chatType in ['direct', 'self', 'group', 'channel', 'secret'] &&
              data.title is string && data.title.size() <= 80 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 300)) &&
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 25 &&
              data.memberUids[0] is string &&
              data.memberNames is map &&
@@ -78,12 +83,15 @@ service cloud.firestore {
              data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
              data.lastMessageText is string && data.lastMessageText.size() <= 500 &&
              data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128 &&
-             data.lastMessageType in ['text', 'image', 'call', 'system'] &&
+             isValidMessageType(data.lastMessageType) &&
              data.lastMessageAt is timestamp && data.lastMessageAt <= request.time &&
              data.unreadCounts is map &&
              data.pinnedBy is list && data.pinnedBy.size() <= 25 && (data.pinnedBy.size() == 0 || data.pinnedBy[0] is string) &&
              data.mutedBy is list && data.mutedBy.size() <= 25 && (data.mutedBy.size() == 0 || data.mutedBy[0] is string) &&
              data.archivedBy is list && data.archivedBy.size() <= 25 && (data.archivedBy.size() == 0 || data.archivedBy[0] is string) &&
+             (!('pinnedMessageId' in data) || (data.pinnedMessageId is string && data.pinnedMessageId.size() <= 128)) &&
+             (!('pinnedMessageText' in data) || (data.pinnedMessageText is string && data.pinnedMessageText.size() <= 300)) &&
+             (!('disappearingSeconds' in data) || (data.disappearingSeconds is int && data.disappearingSeconds >= 0 && data.disappearingSeconds <= 604800)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -94,9 +102,24 @@ service cloud.firestore {
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 25 &&
              data.memberUids[0] is string &&
-             data.messageType in ['text', 'image', 'call', 'system'] &&
+             isValidMessageType(data.messageType) &&
              data.text is string && data.text.size() <= 4000 &&
              (!('imageBase64' in data) || (data.imageBase64 is string && data.imageBase64.size() <= 120000)) &&
+             (!('audioBase64' in data) || (data.audioBase64 is string && data.audioBase64.size() <= 180000)) &&
+             (!('audioDurationSec' in data) || (data.audioDurationSec is int && data.audioDurationSec >= 0 && data.audioDurationSec <= 300)) &&
+             (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 160)) &&
+             (!('fileSizeBytes' in data) || (data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 104857600)) &&
+             (!('pollQuestion' in data) || (data.pollQuestion is string && data.pollQuestion.size() <= 250)) &&
+             (!('pollOptions' in data) || (data.pollOptions is list && data.pollOptions.size() <= 10)) &&
+             (!('pollVotes' in data) || data.pollVotes is map) &&
+             (!('locationLabel' in data) || (data.locationLabel is string && data.locationLabel.size() <= 200)) &&
+             (!('locationLat' in data) || data.locationLat is number) &&
+             (!('locationLng' in data) || data.locationLng is number) &&
+             (!('sharedContactName' in data) || (data.sharedContactName is string && data.sharedContactName.size() <= 80)) &&
+             (!('sharedContactHandle' in data) || (data.sharedContactHandle is string && data.sharedContactHandle.size() <= 35)) &&
+             (!('forwardedFromName' in data) || (data.forwardedFromName is string && data.forwardedFromName.size() <= 80)) &&
+             (!('edited' in data) || data.edited is bool) &&
+             (!('expiresAtMillis' in data) || (data.expiresAtMillis is int && data.expiresAtMillis >= 0)) &&
              (!('replyToMessageId' in data) || (data.replyToMessageId is string && data.replyToMessageId.size() <= 128)) &&
              (!('replyToSenderName' in data) || (data.replyToSenderName is string && data.replyToSenderName.size() <= 80)) &&
              (!('replyToText' in data) || (data.replyToText is string && data.replyToText.size() <= 300)) &&
@@ -112,6 +135,9 @@ service cloud.firestore {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
              (!('authorPhotoUrl' in data) || (data.authorPhotoUrl is string && data.authorPhotoUrl.size() <= 500)) &&
+             (!('mediaType' in data) || data.mediaType in ['text', 'image', 'video']) &&
+             (!('mediaBase64' in data) || (data.mediaBase64 is string && data.mediaBase64.size() <= 120000)) &&
+             (!('videoUri' in data) || (data.videoUri is string && data.videoUri.size() <= 600)) &&
              data.text is string && data.text.size() >= 1 && data.text.size() <= 500 &&
              data.backgroundColorHex is string && data.backgroundColorHex.size() >= 7 && data.backgroundColorHex.size() <= 9 &&
              data.viewerUids is list && data.viewerUids.size() >= 1 && data.viewerUids.size() <= 50 && data.viewerUids[0] is string &&
@@ -212,7 +238,7 @@ service cloud.firestore {
                        incoming().createdBy == request.auth.uid &&
                        request.auth.uid in incoming().memberUids &&
                        incoming().keys().hasAll(['chatType', 'title', 'memberUids', 'memberNames', 'createdBy', 'lastMessageText', 'lastMessageSenderId', 'lastMessageType', 'lastMessageAt', 'unreadCounts', 'pinnedBy', 'mutedBy', 'archivedBy', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['chatType', 'title', 'memberUids', 'memberNames', 'memberPhotos', 'createdBy', 'lastMessageText', 'lastMessageSenderId', 'lastMessageType', 'lastMessageAt', 'unreadCounts', 'pinnedBy', 'mutedBy', 'archivedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['chatType', 'title', 'description', 'memberUids', 'memberNames', 'memberPhotos', 'createdBy', 'lastMessageText', 'lastMessageSenderId', 'lastMessageType', 'lastMessageAt', 'unreadCounts', 'pinnedBy', 'mutedBy', 'archivedBy', 'pinnedMessageId', 'pinnedMessageText', 'disappearingSeconds', 'createdAt', 'updatedAt']) &&
                        isValidChat(incoming());
 
       allow update: if isSignedIn() &&
@@ -224,10 +250,10 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt && (
                          (incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageSenderId', 'lastMessageType', 'lastMessageAt', 'unreadCounts', 'updatedAt']) &&
                           incoming().memberUids == existing().memberUids) ||
-                         (incoming().diff(existing()).affectedKeys().hasOnly(['unreadCounts', 'pinnedBy', 'mutedBy', 'archivedBy', 'updatedAt']) &&
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['unreadCounts', 'pinnedBy', 'mutedBy', 'archivedBy', 'pinnedMessageId', 'pinnedMessageText', 'disappearingSeconds', 'updatedAt']) &&
                           incoming().memberUids == existing().memberUids) ||
-                         (existing().chatType == 'group' &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'memberUids', 'memberNames', 'memberPhotos', 'updatedAt']) &&
+                         ((existing().chatType == 'group' || existing().chatType == 'channel') &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'disappearingSeconds', 'memberUids', 'memberNames', 'memberPhotos', 'unreadCounts', 'updatedAt']) &&
                           request.auth.uid in incoming().memberUids)
                        );
 
@@ -244,7 +270,16 @@ service cloud.firestore {
                          incoming().senderId == request.auth.uid &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().keys().hasAll(['chatId', 'senderId', 'senderName', 'memberUids', 'messageType', 'text', 'reactions', 'readBy', 'starredBy', 'deleted', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['chatId', 'senderId', 'senderName', 'memberUids', 'messageType', 'text', 'imageBase64', 'replyToMessageId', 'replyToSenderName', 'replyToText', 'reactions', 'readBy', 'starredBy', 'deleted', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly([
+                           'chatId', 'senderId', 'senderName', 'memberUids', 'messageType', 'text',
+                           'imageBase64', 'audioBase64', 'audioDurationSec', 'fileName', 'fileSizeBytes',
+                           'pollQuestion', 'pollOptions', 'pollVotes',
+                           'locationLabel', 'locationLat', 'locationLng',
+                           'sharedContactName', 'sharedContactHandle',
+                           'forwardedFromName', 'edited', 'expiresAtMillis',
+                           'replyToMessageId', 'replyToSenderName', 'replyToText',
+                           'reactions', 'readBy', 'starredBy', 'deleted', 'createdAt', 'updatedAt'
+                         ]) &&
                          isValidMessage(incoming()) &&
                          exists(/databases/$(database)/documents/chats/$(chatId)) &&
                          request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.memberUids &&
@@ -260,8 +295,8 @@ service cloud.firestore {
                          incoming().memberUids == existing().memberUids &&
                          incoming().createdAt == existing().createdAt && (
                            (existing().senderId == request.auth.uid &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['text', 'deleted', 'updatedAt'])) ||
-                           incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'readBy', 'starredBy', 'updatedAt'])
+                            incoming().diff(existing()).affectedKeys().hasOnly(['text', 'edited', 'deleted', 'updatedAt'])) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'readBy', 'starredBy', 'pollVotes', 'updatedAt'])
                          );
 
         allow delete: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && existing().senderId == request.auth.uid;
@@ -277,7 +312,7 @@ service cloud.firestore {
                        incoming().userId == request.auth.uid &&
                        request.auth.uid in incoming().viewerUids &&
                        incoming().keys().hasAll(['userId', 'authorName', 'text', 'backgroundColorHex', 'viewerUids', 'seenBy', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'authorName', 'authorPhotoUrl', 'text', 'backgroundColorHex', 'viewerUids', 'seenBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'authorName', 'authorPhotoUrl', 'mediaType', 'mediaBase64', 'videoUri', 'text', 'backgroundColorHex', 'viewerUids', 'seenBy', 'createdAt', 'updatedAt']) &&
                        isValidStatus(incoming());
 
       allow update: if isSignedIn() &&

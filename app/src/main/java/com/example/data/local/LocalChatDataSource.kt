@@ -2,6 +2,7 @@ package com.example.data.local
 
 import android.content.Context
 import com.example.data.firebase.ChatDataSource
+import com.example.data.firebase.MessageContentDraft
 import com.example.data.model.CallRecord
 import com.example.data.model.ChatMessage
 import com.example.data.model.ChatThread
@@ -22,7 +23,6 @@ import java.util.UUID
 /**
  * Device-local store used when the user registers directly with Name + Phone (+ Photo)
  * and communicates via direct WebSocket chat or local notes without requiring Google Play Services.
- * Never touches Firebase Firestore (which requires authenticated Firebase Auth sessions).
  */
 class LocalChatDataSource(
     context: Context,
@@ -54,11 +54,12 @@ class LocalChatDataSource(
         val selfChat = ChatThread(
             id = "self_${profile.uid}",
             chatType = "self",
-            title = "ملاحظاتي الشخصية",
+            title = "الرسائل المحفوظة (ملاحظاتي)",
+            description = "مساحتك السحابية والمحلية لحفظ الرسائل والملفات والصور",
             memberUids = listOf(profile.uid),
             memberNames = mapOf(profile.uid to profile.displayName.ifBlank { "أنا" }),
             createdBy = profile.uid,
-            lastMessageText = "مساحتك الخاصة لحفظ الملاحظات والرسائل",
+            lastMessageText = "احفظ رسائلك وملاحظاتك المهمة هنا",
             lastMessageSenderId = profile.uid,
             lastMessageType = "system",
             lastMessageAt = now,
@@ -70,10 +71,11 @@ class LocalChatDataSource(
             id = "ws_room_general",
             chatType = "group",
             title = "غرفة WebSocket المباشرة",
+            description = "غرفة دردشة فورية تدعم الصوت والصور والاستطلاعات والملفات",
             memberUids = listOf(profile.uid),
             memberNames = mapOf(profile.uid to profile.displayName.ifBlank { "أنا" }),
             createdBy = profile.uid,
-            lastMessageText = "اتصل بخادم WebSocket من الإعدادات أو من أعلى الدردشة للتراسل الفوري",
+            lastMessageText = "اتصل بخادم WebSocket أو جرّب جميع ميزات واتساب وتيليجرام هنا",
             lastMessageSenderId = profile.uid,
             lastMessageType = "system",
             lastMessageAt = now,
@@ -81,7 +83,23 @@ class LocalChatDataSource(
             createdAt = now,
             updatedAt = now
         )
-        chatsFlow.value = listOf(wsRoom, selfChat)
+        val defaultChannel = ChatThread(
+            id = "ch_watsgram_updates",
+            chatType = "channel",
+            title = "قناة إعلانات واتس غرام",
+            description = "قناة بث رسمية للأخبار والملصقات والاستطلاعات",
+            memberUids = listOf(profile.uid),
+            memberNames = mapOf(profile.uid to profile.displayName.ifBlank { "أنا" }),
+            createdBy = profile.uid,
+            lastMessageText = "مرحباً بك في قناتك الجديدة! يمكنك نشر الرسائل والاستطلاعات هنا",
+            lastMessageSenderId = profile.uid,
+            lastMessageType = "system",
+            lastMessageAt = now,
+            unreadCounts = mapOf(profile.uid to 0L),
+            createdAt = now,
+            updatedAt = now
+        )
+        chatsFlow.value = listOf(wsRoom, selfChat, defaultChannel)
         persistChats()
     }
 
@@ -103,9 +121,12 @@ class LocalChatDataSource(
 
     override fun observeMessages(userId: String, chatId: String): Flow<List<ChatMessage>> =
         messagesFlow.map { map ->
-            map[chatId].orEmpty().sortedWith(
-                compareBy<ChatMessage> { it.createdAt ?: Timestamp(0, 0) }.thenBy { it.id }
-            )
+            val nowMs = System.currentTimeMillis()
+            map[chatId].orEmpty()
+                .filter { it.expiresAtMillis == null || it.expiresAtMillis > nowMs }
+                .sortedWith(
+                    compareBy<ChatMessage> { it.createdAt ?: Timestamp(0, 0) }.thenBy { it.id }
+                )
         }
 
     override fun observeStatuses(userId: String): Flow<List<StatusUpdate>> =
@@ -177,8 +198,7 @@ class LocalChatDataSource(
             createdAt = Timestamp.now(),
             updatedAt = Timestamp.now()
         )
-        val updated = (contactsFlow.value.filter { it.id != uid } + contact)
-        contactsFlow.value = updated
+        contactsFlow.value = contactsFlow.value.filter { it.id != uid } + contact
         persistContacts()
         return Result.success(contact)
     }
@@ -204,7 +224,8 @@ class LocalChatDataSource(
             val chat = ChatThread(
                 id = chatId,
                 chatType = "self",
-                title = "ملاحظاتي الشخصية",
+                title = "الرسائل المحفوظة (ملاحظاتي)",
+                description = "مساحتك الخاصة لحفظ الملاحظات والملفات والروابط",
                 memberUids = listOf(userProfile.uid),
                 memberNames = mapOf(userProfile.uid to userProfile.displayName.ifBlank { "أنا" }),
                 createdBy = userProfile.uid,
@@ -253,10 +274,44 @@ class LocalChatDataSource(
         return Result.success(chatId)
     }
 
+    override suspend fun createSecretChat(
+        userProfile: UserProfile,
+        contact: Contact,
+        disappearingSeconds: Long
+    ): Result<String> {
+        val now = Timestamp.now()
+        val chatId = "sec_${UUID.randomUUID().toString().take(12)}"
+        val safeTimer = disappearingSeconds.coerceIn(10L, 604800L)
+        val chat = ChatThread(
+            id = chatId,
+            chatType = "secret",
+            title = contact.displayName,
+            description = "محادثة سرية ذاتية الاختفاء",
+            memberUids = listOf(userProfile.uid, contact.contactUid),
+            memberNames = mapOf(
+                userProfile.uid to userProfile.displayName.ifBlank { "أنا" },
+                contact.contactUid to contact.displayName
+            ),
+            createdBy = userProfile.uid,
+            lastMessageText = "🔒 بدأت المحادثة السرية (اختفاء تلقائي)",
+            lastMessageSenderId = userProfile.uid,
+            lastMessageType = "system",
+            lastMessageAt = now,
+            unreadCounts = mapOf(userProfile.uid to 0L, contact.contactUid to 0L),
+            disappearingSeconds = safeTimer,
+            createdAt = now,
+            updatedAt = now
+        )
+        chatsFlow.value = listOf(chat) + chatsFlow.value
+        persistChats()
+        return Result.success(chatId)
+    }
+
     override suspend fun createGroupChat(
         userProfile: UserProfile,
         title: String,
-        selectedContacts: List<Contact>
+        selectedContacts: List<Contact>,
+        description: String
     ): Result<String> {
         val cleanTitle = title.trim().take(80)
         if (cleanTitle.isEmpty()) return Result.failure(IllegalArgumentException("أدخل اسم المجموعة"))
@@ -271,6 +326,7 @@ class LocalChatDataSource(
             id = chatId,
             chatType = "group",
             title = cleanTitle,
+            description = description.trim().take(300),
             memberUids = memberUids,
             memberNames = memberNames,
             createdBy = userProfile.uid,
@@ -282,9 +338,134 @@ class LocalChatDataSource(
             createdAt = now,
             updatedAt = now
         )
-        chatsFlow.value = chatsFlow.value + chat
+        chatsFlow.value = listOf(chat) + chatsFlow.value
         persistChats()
         return Result.success(chatId)
+    }
+
+    override suspend fun createChannelChat(
+        userProfile: UserProfile,
+        title: String,
+        description: String,
+        subscribers: List<Contact>
+    ): Result<String> {
+        val cleanTitle = title.trim().take(80)
+        if (cleanTitle.isEmpty()) return Result.failure(IllegalArgumentException("أدخل اسم القناة"))
+        val now = Timestamp.now()
+        val chatId = "ch_${UUID.randomUUID().toString().take(12)}"
+        val memberUids = (listOf(userProfile.uid) + subscribers.map { it.contactUid }).distinct()
+        val memberNames = buildMap {
+            put(userProfile.uid, userProfile.displayName.ifBlank { "أنا" })
+            subscribers.forEach { put(it.contactUid, it.displayName) }
+        }
+        val chat = ChatThread(
+            id = chatId,
+            chatType = "channel",
+            title = cleanTitle,
+            description = description.trim().take(300),
+            memberUids = memberUids,
+            memberNames = memberNames,
+            createdBy = userProfile.uid,
+            lastMessageText = "تم إنشاء قناة \"$cleanTitle\"",
+            lastMessageSenderId = userProfile.uid,
+            lastMessageType = "system",
+            lastMessageAt = now,
+            unreadCounts = memberUids.associateWith { 0L },
+            createdAt = now,
+            updatedAt = now
+        )
+        chatsFlow.value = listOf(chat) + chatsFlow.value
+        persistChats()
+        return Result.success(chatId)
+    }
+
+    override suspend fun addMembersToChat(chat: ChatThread, newContacts: List<Contact>): Result<Unit> {
+        if (newContacts.isEmpty()) return Result.success(Unit)
+        chatsFlow.value = chatsFlow.value.map { item ->
+            if (item.id != chat.id) item else {
+                val updatedUids = (item.memberUids + newContacts.map { it.contactUid }).distinct().take(25)
+                val updatedNames = item.memberNames.toMutableMap().apply {
+                    newContacts.forEach { put(it.contactUid, it.displayName) }
+                }
+                item.copy(
+                    memberUids = updatedUids,
+                    memberNames = updatedNames,
+                    updatedAt = Timestamp.now()
+                )
+            }
+        }
+        persistChats()
+        return Result.success(Unit)
+    }
+
+    override suspend fun updateChatMetadata(
+        chat: ChatThread,
+        title: String,
+        description: String,
+        disappearingSeconds: Long
+    ): Result<Unit> {
+        chatsFlow.value = chatsFlow.value.map { item ->
+            if (item.id != chat.id) item else item.copy(
+                title = title.trim().take(80),
+                description = description.trim().take(300),
+                disappearingSeconds = disappearingSeconds.coerceIn(0L, 604800L),
+                updatedAt = Timestamp.now()
+            )
+        }
+        persistChats()
+        return Result.success(Unit)
+    }
+
+    override suspend fun setChatDisappearingTimer(chat: ChatThread, seconds: Long): Result<Unit> {
+        chatsFlow.value = chatsFlow.value.map { item ->
+            if (item.id != chat.id) item else item.copy(
+                disappearingSeconds = seconds.coerceIn(0L, 604800L),
+                updatedAt = Timestamp.now()
+            )
+        }
+        persistChats()
+        return Result.success(Unit)
+    }
+
+    override suspend fun pinChatMessage(chat: ChatThread, message: ChatMessage?): Result<Unit> {
+        val snippet = message?.let {
+            when {
+                it.text.isNotBlank() -> it.text.take(180)
+                !it.pollQuestion.isNullOrBlank() -> "📊 ${it.pollQuestion}"
+                !it.audioBase64.isNullOrBlank() -> "🎤 رسالة صوتية"
+                !it.fileName.isNullOrBlank() -> "📎 ${it.fileName}"
+                !it.imageBase64.isNullOrBlank() -> "📷 صورة"
+                else -> "رسالة مثبّتة"
+            }
+        }
+        chatsFlow.value = chatsFlow.value.map { item ->
+            if (item.id != chat.id) item else item.copy(
+                pinnedMessageId = message?.id,
+                pinnedMessageText = snippet,
+                updatedAt = Timestamp.now()
+            )
+        }
+        persistChats()
+        return Result.success(Unit)
+    }
+
+    override suspend fun clearChatMessages(chat: ChatThread): Result<Unit> {
+        val map = messagesFlow.value.toMutableMap()
+        map[chat.id] = emptyList()
+        messagesFlow.value = map
+        persistMessages()
+
+        chatsFlow.value = chatsFlow.value.map { item ->
+            if (item.id != chat.id) item else item.copy(
+                lastMessageText = "تم مسح سجل الدردشة",
+                lastMessageType = "system",
+                pinnedMessageId = null,
+                pinnedMessageText = null,
+                updatedAt = Timestamp.now()
+            )
+        }
+        persistChats()
+        return Result.success(Unit)
     }
 
     override suspend fun toggleChatFlag(chat: ChatThread, field: String, enabled: Boolean): Result<Unit> {
@@ -330,18 +511,66 @@ class LocalChatDataSource(
         replyTo: ChatMessage?,
         customMessageId: String?
     ): Result<Unit> {
+        return sendRichMessage(
+            chat = chat,
+            senderName = senderName,
+            draft = MessageContentDraft(
+                messageType = if (!imageBase64.isNullOrBlank()) "image" else "text",
+                text = text,
+                imageBase64 = imageBase64
+            ),
+            replyTo = replyTo,
+            customMessageId = customMessageId
+        )
+    }
+
+    override suspend fun sendRichMessage(
+        chat: ChatThread,
+        senderName: String,
+        draft: MessageContentDraft,
+        replyTo: ChatMessage?,
+        customMessageId: String?
+    ): Result<Unit> {
         val uid = profileFlow.value.uid
-        val cleanText = text.trim().take(4000)
-        val cleanImage = imageBase64?.takeIf { it.isNotBlank() && it.length <= 120_000 }
-        if (cleanText.isEmpty() && cleanImage == null) {
+        val cleanText = draft.text.trim().take(4000)
+        val cleanImage = draft.imageBase64?.takeIf { it.isNotBlank() && it.length <= 120_000 }
+        val cleanAudio = draft.audioBase64?.takeIf { it.isNotBlank() && it.length <= 180_000 }
+        val cleanFile = draft.fileName?.trim()?.take(160)?.takeIf { it.isNotEmpty() }
+        val cleanPollQ = draft.pollQuestion?.trim()?.take(250)?.takeIf { it.isNotEmpty() }
+        val cleanPollOpts = draft.pollOptions.map { it.trim().take(80) }.filter { it.isNotEmpty() }.take(10)
+        val cleanLocLabel = draft.locationLabel?.trim()?.take(200)?.takeIf { it.isNotEmpty() }
+        val cleanContactName = draft.sharedContactName?.trim()?.take(80)?.takeIf { it.isNotEmpty() }
+        val cleanContactHandle = draft.sharedContactHandle?.trim()?.take(35)?.takeIf { it.isNotEmpty() }
+
+        val msgType = when {
+            draft.messageType == "sticker" && cleanImage != null -> "sticker"
+            cleanPollQ != null && cleanPollOpts.size >= 2 -> "poll"
+            cleanAudio != null -> "audio"
+            cleanFile != null -> "file"
+            cleanLocLabel != null -> "location"
+            cleanContactName != null -> "contact"
+            cleanImage != null -> "image"
+            else -> "text"
+        }
+
+        if (msgType == "text" && cleanText.isEmpty()) {
             return Result.failure(IllegalArgumentException("الرسالة فارغة"))
         }
+
         val msgId = customMessageId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         val now = Timestamp.now()
-        val messageType = if (cleanImage != null) "image" else "text"
-        val previewText = when {
-            cleanImage != null && cleanText.isNotEmpty() -> "📷 $cleanText"
-            cleanImage != null -> "📷 صورة"
+        val expiresAt = if (chat.disappearingSeconds > 0L) {
+            System.currentTimeMillis() + chat.disappearingSeconds * 1000L
+        } else null
+
+        val previewText = when (msgType) {
+            "sticker" -> if (cleanText.isNotEmpty()) "✨ ملصق: $cleanText" else "✨ ملصق"
+            "poll" -> "📊 استطلاع: $cleanPollQ"
+            "audio" -> "🎤 رسالة صوتية (${draft.audioDurationSec} ث)"
+            "file" -> "📎 ملف: $cleanFile"
+            "location" -> "📍 موقع: $cleanLocLabel"
+            "contact" -> "👤 جهة اتصال: $cleanContactName"
+            "image" -> if (cleanText.isNotEmpty()) "📷 $cleanText" else "📷 صورة"
             else -> cleanText
         }.take(500)
 
@@ -351,15 +580,33 @@ class LocalChatDataSource(
             senderId = uid,
             senderName = senderName.trim().take(80).ifEmpty { "أنا" },
             memberUids = chat.memberUids,
-            messageType = messageType,
+            messageType = msgType,
             text = cleanText,
             imageBase64 = cleanImage,
+            audioBase64 = cleanAudio,
+            audioDurationSec = draft.audioDurationSec.coerceIn(0L, 300L),
+            fileName = cleanFile,
+            fileSizeBytes = draft.fileSizeBytes.coerceAtLeast(0L),
+            pollQuestion = cleanPollQ,
+            pollOptions = cleanPollOpts,
+            locationLabel = cleanLocLabel,
+            locationLat = draft.locationLat,
+            locationLng = draft.locationLng,
+            sharedContactName = cleanContactName,
+            sharedContactHandle = cleanContactHandle,
+            forwardedFromName = draft.forwardedFromName?.trim()?.take(80)?.takeIf { it.isNotEmpty() },
+            expiresAtMillis = expiresAt,
             replyToMessageId = replyTo?.id,
             replyToSenderName = replyTo?.senderName,
             replyToText = replyTo?.let {
-                if (it.deleted) "تم حذف هذه الرسالة"
-                else if (it.text.isNotBlank()) it.text.take(300)
-                else "📷 صورة"
+                when {
+                    it.deleted -> "تم حذف هذه الرسالة"
+                    it.text.isNotBlank() -> it.text.take(300)
+                    !it.pollQuestion.isNullOrBlank() -> "📊 ${it.pollQuestion}"
+                    !it.audioBase64.isNullOrBlank() -> "🎤 رسالة صوتية"
+                    !it.fileName.isNullOrBlank() -> "📎 ${it.fileName}"
+                    else -> "📷 صورة"
+                }
             },
             readBy = listOf(uid),
             createdAt = now,
@@ -380,7 +627,7 @@ class LocalChatDataSource(
                 item.copy(
                     lastMessageText = previewText,
                     lastMessageSenderId = uid,
-                    lastMessageType = messageType,
+                    lastMessageType = msgType,
                     lastMessageAt = now,
                     updatedAt = now
                 )
@@ -423,6 +670,35 @@ class LocalChatDataSource(
             } else item
         }
         persistChats()
+    }
+
+    override suspend fun editMessage(chatId: String, message: ChatMessage, newText: String): Result<Unit> {
+        val clean = newText.trim().take(4000)
+        if (clean.isEmpty()) return Result.failure(IllegalArgumentException("أدخل نصاً صالحاً"))
+        val currentMap = messagesFlow.value.toMutableMap()
+        currentMap[chatId] = currentMap[chatId].orEmpty().map { msg ->
+            if (msg.id != message.id) msg else msg.copy(text = clean, edited = true, updatedAt = Timestamp.now())
+        }
+        messagesFlow.value = currentMap
+        persistMessages()
+        return Result.success(Unit)
+    }
+
+    override suspend fun votePoll(chatId: String, message: ChatMessage, optionIndex: Int): Result<Unit> {
+        val uid = profileFlow.value.uid
+        if (optionIndex !in message.pollOptions.indices) return Result.success(Unit)
+        val currentMap = messagesFlow.value.toMutableMap()
+        currentMap[chatId] = currentMap[chatId].orEmpty().map { msg ->
+            if (msg.id != message.id) msg else {
+                val updated = msg.pollVotes.toMutableMap().apply {
+                    put(uid, optionIndex.toLong())
+                }
+                msg.copy(pollVotes = updated, updatedAt = Timestamp.now())
+            }
+        }
+        messagesFlow.value = currentMap
+        persistMessages()
+        return Result.success(Unit)
     }
 
     override suspend fun toggleReaction(chatId: String, message: ChatMessage, emoji: String): Result<Unit> {
@@ -469,14 +745,46 @@ class LocalChatDataSource(
         text: String,
         backgroundColorHex: String,
         contacts: List<Contact>
+    ): Result<Unit> = postRichStatus(
+        userProfile = userProfile,
+        text = text,
+        backgroundColorHex = backgroundColorHex,
+        contacts = contacts,
+        mediaType = "text",
+        mediaBase64 = null,
+        videoUri = null
+    )
+
+    override suspend fun postRichStatus(
+        userProfile: UserProfile,
+        text: String,
+        backgroundColorHex: String,
+        contacts: List<Contact>,
+        mediaType: String,
+        mediaBase64: String?,
+        videoUri: String?
     ): Result<Unit> {
-        val cleanText = text.trim().take(500)
-        if (cleanText.isEmpty()) return Result.failure(IllegalArgumentException("أدخل نص الحالة"))
+        val cleanMediaType = when (mediaType) {
+            "image", "video" -> mediaType
+            else -> "text"
+        }
+        val cleanMedia = mediaBase64?.takeIf { it.isNotBlank() && it.length <= 120_000 }
+        val cleanVideo = videoUri?.takeIf { it.isNotBlank() }?.take(600)
+        val fallbackText = when (cleanMediaType) {
+            "video" -> "🎥 حالة فيديو"
+            "image" -> "📷 حالة صورة"
+            else -> ""
+        }
+        val cleanText = text.trim().take(500).ifEmpty { fallbackText }
+        if (cleanText.isEmpty()) return Result.failure(IllegalArgumentException("أدخل نص الحالة أو اختر وسائط"))
         val status = StatusUpdate(
             id = "st_${UUID.randomUUID().toString().take(10)}",
             userId = userProfile.uid,
             authorName = userProfile.displayName.ifBlank { "أنا" },
             authorPhotoUrl = userProfile.photoUrl,
+            mediaType = cleanMediaType,
+            mediaBase64 = cleanMedia,
+            videoUri = cleanVideo,
             text = cleanText,
             backgroundColorHex = backgroundColorHex,
             viewerUids = listOf(userProfile.uid),
@@ -587,9 +895,7 @@ class LocalChatDataSource(
             val arr = JSONArray(raw)
             List(arr.length()) { i ->
                 val o = arr.getJSONObject(i)
-                val memberUids = o.optJSONArray("memberUids")?.let { m ->
-                    List(m.length()) { idx -> m.getString(idx) }
-                }.orEmpty()
+                val memberUids = jsonArrayToList(o.optJSONArray("memberUids"))
                 val memberNamesObj = o.optJSONObject("memberNames")
                 val memberNames = buildMap {
                     memberNamesObj?.keys()?.forEach { k -> put(k, memberNamesObj.optString(k)) }
@@ -599,6 +905,7 @@ class LocalChatDataSource(
                     id = o.optString("id"),
                     chatType = o.optString("chatType", "direct"),
                     title = o.optString("title"),
+                    description = o.optString("description"),
                     memberUids = memberUids,
                     memberNames = memberNames,
                     createdBy = o.optString("createdBy"),
@@ -609,6 +916,9 @@ class LocalChatDataSource(
                     pinnedBy = jsonArrayToList(o.optJSONArray("pinnedBy")),
                     mutedBy = jsonArrayToList(o.optJSONArray("mutedBy")),
                     archivedBy = jsonArrayToList(o.optJSONArray("archivedBy")),
+                    pinnedMessageId = o.optString("pinnedMessageId").takeIf { it.isNotBlank() },
+                    pinnedMessageText = o.optString("pinnedMessageText").takeIf { it.isNotBlank() },
+                    disappearingSeconds = o.optLong("disappearingSeconds", 0L),
                     createdAt = Timestamp(Date(o.optLong("createdAt", ts)))
                 )
             }
@@ -624,6 +934,7 @@ class LocalChatDataSource(
                 put("id", c.id)
                 put("chatType", c.chatType)
                 put("title", c.title)
+                put("description", c.description)
                 put("memberUids", JSONArray(c.memberUids))
                 put("memberNames", JSONObject(c.memberNames))
                 put("createdBy", c.createdBy)
@@ -634,6 +945,9 @@ class LocalChatDataSource(
                 put("pinnedBy", JSONArray(c.pinnedBy))
                 put("mutedBy", JSONArray(c.mutedBy))
                 put("archivedBy", JSONArray(c.archivedBy))
+                put("pinnedMessageId", c.pinnedMessageId.orEmpty())
+                put("pinnedMessageText", c.pinnedMessageText.orEmpty())
+                put("disappearingSeconds", c.disappearingSeconds)
                 put("createdAt", c.createdAt?.toDate()?.time ?: System.currentTimeMillis())
             })
         }
@@ -650,6 +964,14 @@ class LocalChatDataSource(
                     put(chatId, List(arr.length()) { i ->
                         val o = arr.getJSONObject(i)
                         val ts = Timestamp(Date(o.optLong("createdAt", System.currentTimeMillis())))
+                        val pollVotesObj = o.optJSONObject("pollVotes")
+                        val pollVotes = buildMap {
+                            pollVotesObj?.keys()?.forEach { k -> put(k, pollVotesObj.optLong(k, 0L)) }
+                        }
+                        val reactionsObj = o.optJSONObject("reactions")
+                        val reactions = buildMap {
+                            reactionsObj?.keys()?.forEach { k -> put(k, reactionsObj.optString(k)) }
+                        }
                         ChatMessage(
                             id = o.optString("id"),
                             chatId = chatId,
@@ -659,9 +981,25 @@ class LocalChatDataSource(
                             messageType = o.optString("messageType", "text"),
                             text = o.optString("text"),
                             imageBase64 = o.optString("imageBase64").takeIf { it.isNotBlank() },
+                            audioBase64 = o.optString("audioBase64").takeIf { it.isNotBlank() },
+                            audioDurationSec = o.optLong("audioDurationSec", 0L),
+                            fileName = o.optString("fileName").takeIf { it.isNotBlank() },
+                            fileSizeBytes = o.optLong("fileSizeBytes", 0L),
+                            pollQuestion = o.optString("pollQuestion").takeIf { it.isNotBlank() },
+                            pollOptions = jsonArrayToList(o.optJSONArray("pollOptions")),
+                            pollVotes = pollVotes,
+                            locationLabel = o.optString("locationLabel").takeIf { it.isNotBlank() },
+                            locationLat = if (o.has("locationLat")) o.optDouble("locationLat") else null,
+                            locationLng = if (o.has("locationLng")) o.optDouble("locationLng") else null,
+                            sharedContactName = o.optString("sharedContactName").takeIf { it.isNotBlank() },
+                            sharedContactHandle = o.optString("sharedContactHandle").takeIf { it.isNotBlank() },
+                            forwardedFromName = o.optString("forwardedFromName").takeIf { it.isNotBlank() },
+                            edited = o.optBoolean("edited", false),
+                            expiresAtMillis = o.optLong("expiresAtMillis", -1L).takeIf { it > 0L },
                             replyToMessageId = o.optString("replyToMessageId").takeIf { it.isNotBlank() },
                             replyToSenderName = o.optString("replyToSenderName").takeIf { it.isNotBlank() },
                             replyToText = o.optString("replyToText").takeIf { it.isNotBlank() },
+                            reactions = reactions,
                             readBy = jsonArrayToList(o.optJSONArray("readBy")),
                             starredBy = jsonArrayToList(o.optJSONArray("starredBy")),
                             deleted = o.optBoolean("deleted", false),
@@ -689,9 +1027,25 @@ class LocalChatDataSource(
                     put("messageType", m.messageType)
                     put("text", m.text)
                     put("imageBase64", m.imageBase64.orEmpty())
+                    put("audioBase64", m.audioBase64.orEmpty())
+                    put("audioDurationSec", m.audioDurationSec)
+                    put("fileName", m.fileName.orEmpty())
+                    put("fileSizeBytes", m.fileSizeBytes)
+                    put("pollQuestion", m.pollQuestion.orEmpty())
+                    put("pollOptions", JSONArray(m.pollOptions))
+                    put("pollVotes", JSONObject(m.pollVotes))
+                    put("locationLabel", m.locationLabel.orEmpty())
+                    m.locationLat?.let { put("locationLat", it) }
+                    m.locationLng?.let { put("locationLng", it) }
+                    put("sharedContactName", m.sharedContactName.orEmpty())
+                    put("sharedContactHandle", m.sharedContactHandle.orEmpty())
+                    put("forwardedFromName", m.forwardedFromName.orEmpty())
+                    put("edited", m.edited)
+                    m.expiresAtMillis?.let { put("expiresAtMillis", it) }
                     put("replyToMessageId", m.replyToMessageId.orEmpty())
                     put("replyToSenderName", m.replyToSenderName.orEmpty())
                     put("replyToText", m.replyToText.orEmpty())
+                    put("reactions", JSONObject(m.reactions))
                     put("readBy", JSONArray(m.readBy))
                     put("starredBy", JSONArray(m.starredBy))
                     put("deleted", m.deleted)
@@ -714,6 +1068,9 @@ class LocalChatDataSource(
                     id = o.optString("id"),
                     userId = o.optString("userId"),
                     authorName = o.optString("authorName"),
+                    mediaType = o.optString("mediaType", "text"),
+                    mediaBase64 = o.optString("mediaBase64").takeIf { it.isNotBlank() },
+                    videoUri = o.optString("videoUri").takeIf { it.isNotBlank() },
                     text = o.optString("text"),
                     backgroundColorHex = o.optString("backgroundColorHex", "#075E54"),
                     viewerUids = jsonArrayToList(o.optJSONArray("viewerUids")),
@@ -734,6 +1091,9 @@ class LocalChatDataSource(
                 put("id", s.id)
                 put("userId", s.userId)
                 put("authorName", s.authorName)
+                put("mediaType", s.mediaType)
+                put("mediaBase64", s.mediaBase64.orEmpty())
+                put("videoUri", s.videoUri.orEmpty())
                 put("text", s.text)
                 put("backgroundColorHex", s.backgroundColorHex)
                 put("viewerUids", JSONArray(s.viewerUids))

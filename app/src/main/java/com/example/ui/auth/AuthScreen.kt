@@ -412,7 +412,7 @@ fun AuthScreen(
                                     displayName = cleanName.take(80),
                                     phoneNumber = e164Preview,
                                     handle = "${handleBase.take(16)}_$digitsTail",
-                                    about = "مرحباً! أستخدم واتس شات",
+                                    about = "مرحباً! أستخدم واتس غرام",
                                     photoBase64 = avatarBase64,
                                     online = true
                                 )

@@ -19,6 +19,14 @@ enum class ThemeMode(val labelAr: String) {
     DARK("الوضع الداكن")
 }
 
+enum class ChatWallpaperPreset(val labelAr: String, val lightColorHex: Long, val darkColorHex: Long) {
+    CLASSIC("واتساب الكلاسيكي", 0xFFEFEAE2L, 0xFF0B141AL),
+    TELEGRAM_BLUE("تيليجرام الأزرق", 0xFFE3F2FDL, 0xFF0E1621L),
+    EMERALD_MINT("نعناع زمردي", 0xFFE6F4EAL, 0xFF091B16L),
+    WARM_SAND("رملي دافئ", 0xFFF7EFE5L, 0xFF1A1612L),
+    MIDNIGHT_SLATE("داكن أنيق", 0xFFECEFF4L, 0xFF111827L)
+}
+
 @Keep
 @IgnoreExtraProperties
 data class UserProfile(
@@ -28,7 +36,7 @@ data class UserProfile(
     val email: String? = null,
     val phoneNumber: String? = null,
     val handle: String = "",
-    val about: String = "مرحباً! أستخدم واتس شات",
+    val about: String = "مرحباً! أستخدم واتس غرام",
     val photoUrl: String? = null,
     val photoBase64: String? = null,
     val online: Boolean = true,
@@ -73,6 +81,7 @@ data class ChatThread(
     @DocumentId val id: String = "",
     val chatType: String = "direct",
     val title: String = "",
+    val description: String = "",
     val memberUids: List<String> = emptyList(),
     val memberNames: Map<String, String> = emptyMap(),
     val memberPhotos: Map<String, String> = emptyMap(),
@@ -85,22 +94,31 @@ data class ChatThread(
     val pinnedBy: List<String> = emptyList(),
     val mutedBy: List<String> = emptyList(),
     val archivedBy: List<String> = emptyList(),
+    val pinnedMessageId: String? = null,
+    val pinnedMessageText: String? = null,
+    val disappearingSeconds: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun resolveTitle(currentUid: String): String {
         return when (chatType) {
-            "self" -> if (title.isNotBlank()) title else "ملاحظاتي الشخصية (أنت)"
+            "self" -> if (title.isNotBlank()) title else "الرسائل المحفوظة (ملاحظاتي)"
             "group" -> if (title.isNotBlank()) title else "مجموعة"
+            "channel" -> if (title.isNotBlank()) title else "قناة"
+            "secret" -> {
+                val otherUid = memberUids.firstOrNull { it != currentUid } ?: currentUid
+                val peer = memberNames[otherUid]?.takeIf { it.isNotBlank() } ?: title.ifBlank { "مستخدم" }
+                "🔒 $peer"
+            }
             else -> {
                 val otherUid = memberUids.firstOrNull { it != currentUid } ?: currentUid
-                memberNames[otherUid]?.takeIf { it.isNotBlank() } ?: "مستخدم"
+                memberNames[otherUid]?.takeIf { it.isNotBlank() } ?: title.ifBlank { "مستخدم" }
             }
         }
     }
 
     fun resolvePhotoUrl(currentUid: String): String? {
-        if (chatType == "group") return null
+        if (chatType == "group" || chatType == "channel") return null
         val otherUid = if (chatType == "self") currentUid else memberUids.firstOrNull { it != currentUid } ?: currentUid
         return memberPhotos[otherUid]?.takeIf { it.isNotBlank() }
     }
@@ -122,6 +140,21 @@ data class ChatMessage(
     val messageType: String = "text",
     val text: String = "",
     val imageBase64: String? = null,
+    val audioBase64: String? = null,
+    val audioDurationSec: Long = 0L,
+    val fileName: String? = null,
+    val fileSizeBytes: Long = 0L,
+    val pollQuestion: String? = null,
+    val pollOptions: List<String> = emptyList(),
+    val pollVotes: Map<String, Long> = emptyMap(),
+    val locationLabel: String? = null,
+    val locationLat: Double? = null,
+    val locationLng: Double? = null,
+    val sharedContactName: String? = null,
+    val sharedContactHandle: String? = null,
+    val forwardedFromName: String? = null,
+    val edited: Boolean = false,
+    val expiresAtMillis: Long? = null,
     val replyToMessageId: String? = null,
     val replyToSenderName: String? = null,
     val replyToText: String? = null,
@@ -141,6 +174,9 @@ data class StatusUpdate(
     val userId: String = "",
     val authorName: String = "",
     val authorPhotoUrl: String? = null,
+    val mediaType: String = "text",
+    val mediaBase64: String? = null,
+    val videoUri: String? = null,
     val text: String = "",
     val backgroundColorHex: String = "#008069",
     val viewerUids: List<String> = emptyList(),
@@ -163,4 +199,10 @@ data class CallRecord(
     val durationSeconds: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class CustomSticker(
+    val id: String,
+    val base64: String,
+    val label: String = ""
 )

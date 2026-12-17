@@ -1,11 +1,24 @@
 package com.example.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.outlined.Chat
@@ -14,6 +27,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Call
@@ -21,6 +35,7 @@ import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +43,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -41,10 +57,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -69,11 +90,13 @@ import com.example.data.model.UserProfile
 import com.example.data.network.WebSocketChatClient
 import com.example.data.preferences.ThemePreferences
 import com.example.ui.auth.AuthScreen
+import com.example.ui.components.StickerMakerSheet
 import com.example.ui.screens.ActiveCallDialog
 import com.example.ui.screens.CallsScreen
 import com.example.ui.screens.ChatDetailScreen
 import com.example.ui.screens.ChatsListScreen
 import com.example.ui.screens.ContactsScreen
+import com.example.ui.screens.NewChatMode
 import com.example.ui.screens.NewChatSheet
 import com.example.ui.screens.SettingsAndProfileScreen
 import com.example.ui.screens.UpdatesScreen
@@ -211,10 +234,26 @@ private fun AuthenticatedWatsChatShell(
     val activeCall by mainViewModel.activeCall.collectAsStateWithLifecycle()
     val isActionBusy by mainViewModel.isActionBusy.collectAsStateWithLifecycle()
     val themeMode by mainViewModel.themeMode.collectAsStateWithLifecycle()
+    val chatWallpaper by mainViewModel.chatWallpaper.collectAsStateWithLifecycle()
     val readReceiptsEnabled by mainViewModel.readReceiptsEnabled.collectAsStateWithLifecycle()
     val enterToSend by mainViewModel.enterToSend.collectAsStateWithLifecycle()
+    val lastSeenVisible by mainViewModel.lastSeenVisible.collectAsStateWithLifecycle()
+    val hidePreviewWhenLocked by mainViewModel.hidePreviewWhenLocked.collectAsStateWithLifecycle()
+    val appLockPin by mainViewModel.appLockPin.collectAsStateWithLifecycle()
+    val customStickers by mainViewModel.customStickers.collectAsStateWithLifecycle()
     val webSocketUrl by mainViewModel.webSocketUrl.collectAsStateWithLifecycle()
     val webSocketEnabled by mainViewModel.webSocketEnabled.collectAsStateWithLifecycle()
+
+    var pinUnlocked by remember(currentUserId) { mutableStateOf(false) }
+
+    if (!appLockPin.isNullOrBlank() && !pinUnlocked) {
+        AppLockPinGateScreen(
+            expectedPin = appLockPin!!,
+            hidePreviewWhenLocked = hidePreviewWhenLocked,
+            onUnlocked = { pinUnlocked = true }
+        )
+        return
+    }
 
     val profile = (userProfileState as? UiState.Success)?.data
     LaunchedEffect(webSocketEnabled, webSocketUrl, currentUserId, profile?.displayName) {
@@ -241,15 +280,19 @@ private fun AuthenticatedWatsChatShell(
     val isTopLevelRoute = currentRoute in setOf(Routes.CHATS, Routes.CONTACTS, Routes.UPDATES, Routes.CALLS, Routes.SETTINGS)
 
     var showNewChatSheet by remember { mutableStateOf(false) }
-    var newChatInitialGroupMode by remember { mutableStateOf(false) }
+    var newChatInitialMode by remember { mutableStateOf(NewChatMode.MAIN) }
     var showStatusComposer by remember { mutableStateOf(false) }
     var showAddContactDialog by remember { mutableStateOf(false) }
+    var showNewCallPicker by remember { mutableStateOf(false) }
+    var showSettingsStickerMaker by remember { mutableStateOf(false) }
 
     val contactsList = (contactsState as? UiState.Success)?.data.orEmpty()
-    val totalUnreadChats = remember(chatsState, currentUserId) {
-        (chatsState as? UiState.Success)?.data?.count {
+    val chatsList = (chatsState as? UiState.Success)?.data.orEmpty()
+    val channelsList = remember(chatsList) { chatsList.filter { it.chatType == "channel" } }
+    val totalUnreadChats = remember(chatsList, currentUserId) {
+        chatsList.count {
             currentUserId !in it.archivedBy && it.unreadCountFor(currentUserId) > 0
-        } ?: 0
+        }
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -362,7 +405,7 @@ private fun AuthenticatedWatsChatShell(
                     Routes.CHATS -> {
                         FloatingActionButton(
                             onClick = {
-                                newChatInitialGroupMode = false
+                                newChatInitialMode = NewChatMode.MAIN
                                 showNewChatSheet = true
                             },
                             shape = RoundedCornerShape(16.dp),
@@ -393,6 +436,17 @@ private fun AuthenticatedWatsChatShell(
                             modifier = Modifier.testTag("new_status_fab")
                         ) {
                             Icon(Icons.Filled.Edit, contentDescription = "حالة جديدة")
+                        }
+                    }
+                    Routes.CALLS -> {
+                        FloatingActionButton(
+                            onClick = { showNewCallPicker = true },
+                            shape = RoundedCornerShape(16.dp),
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                            modifier = Modifier.testTag("new_call_fab")
+                        ) {
+                            Icon(Icons.Filled.Call, contentDescription = "مكالمة جديدة")
                         }
                     }
                 }
@@ -496,11 +550,19 @@ private fun AuthenticatedWatsChatShell(
                                 }
                             },
                             onOpenNewChatSheet = {
-                                newChatInitialGroupMode = false
+                                newChatInitialMode = NewChatMode.MAIN
                                 showNewChatSheet = true
                             },
                             onOpenNewGroupSheet = {
-                                newChatInitialGroupMode = true
+                                newChatInitialMode = NewChatMode.GROUP
+                                showNewChatSheet = true
+                            },
+                            onOpenNewChannelSheet = {
+                                newChatInitialMode = NewChatMode.CHANNEL
+                                showNewChatSheet = true
+                            },
+                            onOpenNewSecretChatSheet = {
+                                newChatInitialMode = NewChatMode.SECRET
                                 showNewChatSheet = true
                             },
                             onOpenSettings = {
@@ -556,11 +618,25 @@ private fun AuthenticatedWatsChatShell(
                             userProfile = profile,
                             contacts = contactsList,
                             statusesState = statusesState,
+                            channels = channelsList,
                             isBusy = isActionBusy,
                             showComposerExternal = showStatusComposer,
                             onDismissComposerExternal = { showStatusComposer = false },
                             onOpenComposer = { showStatusComposer = true },
                             onPostStatus = mainViewModel::postStatus,
+                            onPostRichStatus = mainViewModel::postRichStatus,
+                            onReplyToStatus = { myProf, st, txt ->
+                                mainViewModel.replyToStatus(myProf, st, txt) { chatId ->
+                                    navController.navigate(Routes.chatDetail(chatId))
+                                }
+                            },
+                            onOpenChannel = { channelId ->
+                                navController.navigate(Routes.chatDetail(channelId))
+                            },
+                            onOpenCreateChannel = {
+                                newChatInitialMode = NewChatMode.CHANNEL
+                                showNewChatSheet = true
+                            },
                             onMarkSeen = mainViewModel::markStatusSeen,
                             onDeleteStatus = mainViewModel::deleteStatus
                         )
@@ -570,6 +646,14 @@ private fun AuthenticatedWatsChatShell(
                         CallsScreen(
                             currentUserId = currentUserId,
                             callsState = callsState,
+                            contacts = contactsList,
+                            showNewCallPickerExternal = showNewCallPicker,
+                            onDismissNewCallPickerExternal = { showNewCallPicker = false },
+                            onCopiedCallLink = {
+                                scope.launch {
+                                    snackbarHostState.showSnackbar("تم نسخ رابط المكالمة للمشاركة")
+                                }
+                            },
                             onRedial = { receiverUid, receiverName, callType ->
                                 val p = profile ?: return@CallsScreen
                                 mainViewModel.startCall(p, receiverUid, receiverName, callType)
@@ -582,16 +666,29 @@ private fun AuthenticatedWatsChatShell(
                         SettingsAndProfileScreen(
                             userProfile = profile,
                             themeMode = themeMode,
+                            chatWallpaper = chatWallpaper,
                             readReceiptsEnabled = readReceiptsEnabled,
                             enterToSend = enterToSend,
+                            lastSeenVisible = lastSeenVisible,
+                            hidePreviewWhenLocked = hidePreviewWhenLocked,
+                            hasAppLockPin = !appLockPin.isNullOrBlank(),
+                            customStickersCount = customStickers.size,
                             webSocketUrl = webSocketUrl,
                             webSocketEnabled = webSocketEnabled,
                             webSocketStatus = webSocketStatus,
                             isCloudBacked = mainViewModel.isCloudBacked,
                             isBusy = isActionBusy,
                             onChangeThemeMode = mainViewModel::setThemeMode,
+                            onChangeChatWallpaper = mainViewModel::setChatWallpaper,
                             onToggleReadReceipts = mainViewModel::setReadReceipts,
                             onToggleEnterToSend = mainViewModel::setEnterToSend,
+                            onToggleLastSeen = mainViewModel::setLastSeenVisible,
+                            onToggleHidePreview = mainViewModel::setHidePreviewWhenLocked,
+                            onSetAppLockPin = { newPin ->
+                                pinUnlocked = true
+                                mainViewModel.setAppLockPin(newPin)
+                            },
+                            onOpenStickerStudio = { showSettingsStickerMaker = true },
                             onSaveWebSocketConfig = mainViewModel::setWebSocketConfig,
                             onUpdateProfile = mainViewModel::updateProfile,
                             onCopyHandle = { handle ->
@@ -669,9 +766,21 @@ private fun AuthenticatedWatsChatShell(
                             userProfile = profile,
                             readReceiptsEnabled = readReceiptsEnabled,
                             enterToSend = enterToSend,
+                            wallpaperPreset = chatWallpaper,
+                            contacts = contactsList,
+                            availableChats = chatsList.filter { it.id != chatId },
+                            customStickers = customStickers,
                             webSocketUrl = webSocketUrl,
                             webSocketEnabled = webSocketEnabled,
                             onSaveWebSocketConfig = mainViewModel::setWebSocketConfig,
+                            onAddCustomSticker = mainViewModel::addCustomSticker,
+                            onDeleteCustomSticker = mainViewModel::deleteCustomSticker,
+                            onOpenContactChat = { targetContact ->
+                                val p = profile ?: return@ChatDetailScreen
+                                mainViewModel.openDirectChat(p, targetContact) { newChatId ->
+                                    navController.navigate(Routes.chatDetail(newChatId))
+                                }
+                            },
                             onBack = { navController.popBackStack() },
                             onStartCall = { receiverUid, receiverName, callType ->
                                 val p = profile ?: return@ChatDetailScreen
@@ -689,7 +798,7 @@ private fun AuthenticatedWatsChatShell(
             userProfile = profile,
             contactsState = contactsState,
             isBusy = isActionBusy,
-            initialGroupMode = newChatInitialGroupMode,
+            initialMode = newChatInitialMode,
             onDismiss = { showNewChatSheet = false },
             onOpenSelfChat = { p ->
                 showNewChatSheet = false
@@ -706,10 +815,33 @@ private fun AuthenticatedWatsChatShell(
             onAddContactByHandle = { handle ->
                 mainViewModel.addContactByHandle(handle)
             },
-            onCreateGroup = { p, title, members ->
+            onCreateGroup = { p, title, members, description ->
                 showNewChatSheet = false
-                mainViewModel.createGroupChat(p, title, members) { chatId ->
+                mainViewModel.createGroupChat(p, title, members, description) { chatId ->
                     navController.navigate(Routes.chatDetail(chatId))
+                }
+            },
+            onCreateChannel = { p, title, description, subscribers ->
+                showNewChatSheet = false
+                mainViewModel.createChannelChat(p, title, description, subscribers) { chatId ->
+                    navController.navigate(Routes.chatDetail(chatId))
+                }
+            },
+            onCreateSecretChat = { p, contact, timerSec ->
+                showNewChatSheet = false
+                mainViewModel.createSecretChat(p, contact, timerSec) { chatId ->
+                    navController.navigate(Routes.chatDetail(chatId))
+                }
+            }
+        )
+    }
+
+    if (showSettingsStickerMaker) {
+        StickerMakerSheet(
+            onDismiss = { showSettingsStickerMaker = false },
+            onStickerCreated = { base64, label, _ ->
+                mainViewModel.addCustomSticker(base64, label) {
+                    showSettingsStickerMaker = false
                 }
             }
         )
@@ -723,5 +855,109 @@ private fun AuthenticatedWatsChatShell(
                 mainViewModel.endActiveCall(duration)
             }
         )
+    }
+}
+
+@Composable
+private fun AppLockPinGateScreen(
+    expectedPin: String,
+    hidePreviewWhenLocked: Boolean,
+    onUnlocked: () -> Unit
+) {
+    var enteredPin by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.widthIn(max = 400.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = "قفل التطبيق",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = "واتس غرام مقفول",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = if (hidePreviewWhenLocked) {
+                    "أدخل رمز PIN المكوّن من 4 أرقام لعرض محادثاتك وإشعاراتك المحمية"
+                } else {
+                    "أدخل رمز PIN المكوّن من 4 أرقام للمتابعة"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+            OutlinedTextField(
+                value = enteredPin,
+                onValueChange = { ch ->
+                    val digits = ch.filter { it.isDigit() }
+                    if (digits.length <= 4) {
+                        enteredPin = digits
+                        errorMsg = null
+                        if (digits.length == 4 && digits == expectedPin) {
+                            onUnlocked()
+                        }
+                    }
+                },
+                label = { Text("رمز PIN") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("unlock_pin_input")
+            )
+            if (errorMsg != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = errorMsg.orEmpty(),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+            Button(
+                onClick = {
+                    if (enteredPin == expectedPin) {
+                        onUnlocked()
+                    } else {
+                        errorMsg = "الرمز غير صحيح، حاول مرة أخرى"
+                        enteredPin = ""
+                    }
+                },
+                enabled = enteredPin.length == 4,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("unlock_pin_button")
+            ) {
+                Text("فتح التطبيق")
+            }
+        }
     }
 }
