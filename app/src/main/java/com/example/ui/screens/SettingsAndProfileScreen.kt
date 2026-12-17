@@ -1,7 +1,12 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,15 +18,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.KeyboardReturn
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -44,10 +54,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -56,8 +70,12 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.ThemeMode
 import com.example.data.model.UserProfile
+import com.example.data.network.WebSocketStatus
+import com.example.data.network.WebSocketStatusInfo
 import com.example.ui.components.UserAvatar
+import com.example.ui.components.compressAvatarToBase64
 import com.example.ui.theme.LocalWatsChatColors
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,18 +84,28 @@ fun SettingsAndProfileScreen(
     themeMode: ThemeMode,
     readReceiptsEnabled: Boolean,
     enterToSend: Boolean,
+    webSocketUrl: String = "",
+    webSocketEnabled: Boolean = false,
+    webSocketStatus: WebSocketStatusInfo = WebSocketStatusInfo(),
+    isCloudBacked: Boolean = true,
     isBusy: Boolean,
     onChangeThemeMode: (ThemeMode) -> Unit,
     onToggleReadReceipts: (Boolean) -> Unit,
     onToggleEnterToSend: (Boolean) -> Unit,
-    onUpdateProfile: (UserProfile, String, String, String, () -> Unit) -> Unit,
+    onSaveWebSocketConfig: (url: String, enabled: Boolean) -> Unit = { _, _ -> },
+    onUpdateProfile: (UserProfile, String, String, String, String?, () -> Unit) -> Unit,
     onCopyHandle: (String) -> Unit,
+    onLinkGoogleCloudClick: () -> Unit = {},
     onSignOutClick: () -> Unit
 ) {
     val watsColors = LocalWatsChatColors.current
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
+    var showWebSocketDialog by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
@@ -115,6 +143,7 @@ fun SettingsAndProfileScreen(
                             UserAvatar(
                                 name = userProfile.displayName,
                                 photoUrl = userProfile.photoUrl,
+                                photoBase64 = userProfile.photoBase64,
                                 isOnline = true,
                                 size = 64.dp
                             )
@@ -130,7 +159,24 @@ fun SettingsAndProfileScreen(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Spacer(modifier = Modifier.height(6.dp))
+                                if (!userProfile.phoneNumber.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Phone,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = userProfile.phoneNumber,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = "@${userProfile.handle}",
                                     style = MaterialTheme.typography.labelLarge,
@@ -182,6 +228,52 @@ fun SettingsAndProfileScreen(
             }
 
             item {
+                if (!isCloudBacked) {
+                    ListItem(
+                        headlineContent = { Text("مزامنة الحساب سحابياً عبر Google") },
+                        supportingContent = { Text("أنت تستخدم الجلسة الفورية المباشرة؛ اربط حساب Google للمزامنة السحابية بين الأجهزة.") },
+                        leadingContent = {
+                            Icon(
+                                Icons.Filled.CloudUpload,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        modifier = Modifier
+                            .clickable { onLinkGoogleCloudClick() }
+                            .testTag("upgrade_google_sync_button")
+                    )
+                    HorizontalDivider(color = watsColors.divider)
+                }
+
+                // WebSocket Real-time Connection Setting
+                ListItem(
+                    headlineContent = { Text("خادم الدردشة المباشرة (WebSocket)") },
+                    supportingContent = {
+                        val stateText = if (webSocketEnabled && webSocketUrl.isNotBlank()) {
+                            "${webSocketStatus.status.labelAr} — $webSocketUrl"
+                        } else {
+                            "غير مفعّل — اضغط لإعداد رابط خادم wss:// أو ws://"
+                        }
+                        Text(stateText)
+                    },
+                    leadingContent = {
+                        val indicatorTint = when (webSocketStatus.status) {
+                            WebSocketStatus.CONNECTED -> watsColors.unreadBadge
+                            WebSocketStatus.ERROR -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.primary
+                        }
+                        Icon(
+                            Icons.Filled.Hub,
+                            contentDescription = null,
+                            tint = indicatorTint
+                        )
+                    },
+                    modifier = Modifier
+                        .clickable { showWebSocketDialog = true }
+                        .testTag("websocket_settings_item")
+                )
+
                 ListItem(
                     headlineContent = { Text("مظهر التطبيق") },
                     supportingContent = { Text(themeMode.labelAr) },
@@ -262,12 +354,94 @@ fun SettingsAndProfileScreen(
         var name by remember(userProfile) { mutableStateOf(userProfile.displayName) }
         var about by remember(userProfile) { mutableStateOf(userProfile.about) }
         var handle by remember(userProfile) { mutableStateOf(userProfile.handle) }
+        var draftPhotoBase64 by remember(userProfile) { mutableStateOf(userProfile.photoBase64) }
+        var photoError by remember { mutableStateOf<String?>(null) }
+
+        val avatarPickerLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.PickVisualMedia()
+        ) { uri ->
+            if (uri != null) {
+                scope.launch {
+                    val encoded = compressAvatarToBase64(context, uri)
+                    if (encoded != null) {
+                        draftPhotoBase64 = encoded
+                        photoError = null
+                    } else {
+                        photoError = "تعذر معالجة الصورة المختارة"
+                    }
+                }
+            }
+        }
 
         AlertDialog(
             onDismissRequest = { showEditProfileDialog = false },
             title = { Text("تعديل الملف الشخصي") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        contentAlignment = Alignment.BottomEnd,
+                        modifier = Modifier
+                            .clickable {
+                                avatarPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                            .testTag("edit_profile_photo_picker")
+                    ) {
+                        UserAvatar(
+                            name = name.ifBlank { userProfile.displayName },
+                            photoUrl = if (draftPhotoBase64.isNullOrBlank()) userProfile.photoUrl else null,
+                            photoBase64 = draftPhotoBase64,
+                            size = 80.dp
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CameraAlt,
+                                contentDescription = "تغيير صورة الحساب",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(
+                            onClick = {
+                                avatarPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            modifier = Modifier.testTag("change_profile_photo_button")
+                        ) {
+                            Text("تغيير الصورة")
+                        }
+                        if (!draftPhotoBase64.isNullOrBlank()) {
+                            TextButton(
+                                onClick = { draftPhotoBase64 = "" },
+                                modifier = Modifier.testTag("remove_profile_photo_button")
+                            ) {
+                                Text("إزالة الصورة", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+
+                    if (photoError != null) {
+                        Text(
+                            text = photoError.orEmpty(),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+
                     OutlinedTextField(
                         value = name,
                         onValueChange = { if (it.length <= 80) name = it },
@@ -300,7 +474,7 @@ fun SettingsAndProfileScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onUpdateProfile(userProfile, name, about, handle) {
+                        onUpdateProfile(userProfile, name, about, handle, draftPhotoBase64) {
                             showEditProfileDialog = false
                         }
                     },
@@ -314,6 +488,19 @@ fun SettingsAndProfileScreen(
                 TextButton(onClick = { showEditProfileDialog = false }) {
                     Text("إلغاء")
                 }
+            }
+        )
+    }
+
+    if (showWebSocketDialog) {
+        WebSocketConfigDialog(
+            initialUrl = webSocketUrl,
+            initialEnabled = webSocketEnabled,
+            statusInfo = webSocketStatus,
+            onDismiss = { showWebSocketDialog = false },
+            onSave = { url, enabled ->
+                onSaveWebSocketConfig(url, enabled)
+                showWebSocketDialog = false
             }
         )
     }
@@ -356,3 +543,97 @@ fun SettingsAndProfileScreen(
         )
     }
 }
+
+@Composable
+fun WebSocketConfigDialog(
+    initialUrl: String,
+    initialEnabled: Boolean,
+    statusInfo: WebSocketStatusInfo,
+    onDismiss: () -> Unit,
+    onSave: (url: String, enabled: Boolean) -> Unit
+) {
+    var urlInput by remember(initialUrl) { mutableStateOf(initialUrl) }
+    var enabledSwitch by remember(initialEnabled) { mutableStateOf(initialEnabled) }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("إعدادات خادم WebSocket") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "الحالة الحالية: ${statusInfo.status.labelAr}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = when (statusInfo.status) {
+                        WebSocketStatus.CONNECTED -> MaterialTheme.colorScheme.primary
+                        WebSocketStatus.ERROR -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+                if (!statusInfo.errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = statusInfo.errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                OutlinedTextField(
+                    value = urlInput,
+                    onValueChange = {
+                        urlInput = it
+                        validationError = null
+                    },
+                    label = { Text("رابط الخادم (wss:// أو ws://)") },
+                    placeholder = { Text("wss://chat.example.com/ws") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("websocket_url_input")
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "تفعيل الاتصال الفوري",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Switch(
+                        checked = enabledSwitch,
+                        onCheckedChange = { enabledSwitch = it },
+                        modifier = Modifier.testTag("websocket_enabled_switch")
+                    )
+                }
+                if (validationError != null) {
+                    Text(
+                        text = validationError.orEmpty(),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmed = urlInput.trim()
+                    if (enabledSwitch && !trimmed.startsWith("ws://", true) && !trimmed.startsWith("wss://", true)) {
+                        validationError = "أدخل رابطاً صحيحاً يبدأ بـ wss:// أو ws://"
+                        return@Button
+                    }
+                    onSave(trimmed, enabledSwitch)
+                },
+                modifier = Modifier.testTag("save_websocket_button")
+            ) {
+                Text("حفظ واتصال")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("إلغاء")
+            }
+        }
+    )
+}
+

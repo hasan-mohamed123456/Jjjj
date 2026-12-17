@@ -33,9 +33,11 @@ service cloud.firestore {
       return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
              (!('email' in data) || (data.email is string && data.email.size() <= 150)) &&
+             (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 30)) &&
              isValidHandle(data.handle) &&
              data.about is string && data.about.size() <= 160 &&
              (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 65000)) &&
              data.online is bool &&
              data.lastSeen is timestamp && data.lastSeen <= request.time &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -48,6 +50,7 @@ service cloud.firestore {
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
              data.about is string && data.about.size() <= 160 &&
              (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 65000)) &&
              data.online is bool &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -59,6 +62,7 @@ service cloud.firestore {
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
              data.about is string && data.about.size() <= 160 &&
              (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 65000)) &&
              data.blocked is bool &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -139,7 +143,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().uid == request.auth.uid &&
                        incoming().keys().hasAll(['uid', 'displayName', 'handle', 'about', 'online', 'lastSeen', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'displayName', 'email', 'handle', 'about', 'photoUrl', 'online', 'lastSeen', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'displayName', 'email', 'phoneNumber', 'handle', 'about', 'photoUrl', 'photoBase64', 'online', 'lastSeen', 'createdAt', 'updatedAt']) &&
                        isValidUser(incoming());
 
       allow update: if isSignedIn() &&
@@ -148,7 +152,7 @@ service cloud.firestore {
                        isValidUser(incoming()) &&
                        incoming().uid == existing().uid &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'handle', 'about', 'photoUrl', 'online', 'lastSeen', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phoneNumber', 'handle', 'about', 'photoUrl', 'photoBase64', 'online', 'lastSeen', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
 
@@ -160,7 +164,7 @@ service cloud.firestore {
                          request.auth.uid == userId &&
                          isValidId(contactId) &&
                          incoming().keys().hasAll(['contactUid', 'handle', 'displayName', 'about', 'blocked', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['contactUid', 'handle', 'displayName', 'about', 'photoUrl', 'blocked', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['contactUid', 'handle', 'displayName', 'about', 'photoUrl', 'photoBase64', 'blocked', 'createdAt', 'updatedAt']) &&
                          isValidContact(incoming());
 
         allow update: if isSignedIn() &&
@@ -169,7 +173,7 @@ service cloud.firestore {
                          isValidContact(incoming()) &&
                          incoming().contactUid == existing().contactUid &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['handle', 'displayName', 'about', 'photoUrl', 'blocked', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['handle', 'displayName', 'about', 'photoUrl', 'photoBase64', 'blocked', 'updatedAt']);
 
         allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(contactId);
       }
@@ -184,7 +188,7 @@ service cloud.firestore {
                        incoming().uid == request.auth.uid &&
                        incoming().handle == handleId &&
                        incoming().keys().hasAll(['uid', 'handle', 'displayName', 'about', 'online', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'handle', 'displayName', 'about', 'photoUrl', 'online', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'handle', 'displayName', 'about', 'photoUrl', 'photoBase64', 'online', 'createdAt', 'updatedAt']) &&
                        isValidPublicHandle(incoming());
 
       allow update: if isSignedIn() &&
@@ -194,7 +198,7 @@ service cloud.firestore {
                        incoming().uid == existing().uid &&
                        incoming().handle == existing().handle &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'about', 'photoUrl', 'online', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'about', 'photoUrl', 'photoBase64', 'online', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidHandle(handleId) && existing().uid == request.auth.uid;
     }

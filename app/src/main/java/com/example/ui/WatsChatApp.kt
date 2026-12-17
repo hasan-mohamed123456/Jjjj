@@ -47,7 +47,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
-import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -59,10 +58,15 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.R
+import com.example.auth.onGoogleSignInClicked
 import com.example.auth.signOut
+import com.example.data.firebase.ChatDataSource
 import com.example.data.firebase.WatsChatRepository
+import com.example.data.local.LocalChatDataSource
 import com.example.data.model.ThemeMode
 import com.example.data.model.UiState
+import com.example.data.model.UserProfile
+import com.example.data.network.WebSocketChatClient
 import com.example.data.preferences.ThemePreferences
 import com.example.ui.auth.AuthScreen
 import com.example.ui.screens.ActiveCallDialog
@@ -103,6 +107,9 @@ fun WatsChatRootApp() {
         ThemeMode.DARK -> true
     }
 
+    val localSession by themePreferences.localSessionProfile.collectAsStateWithLifecycle(initialValue = null)
+    val scope = rememberCoroutineScope()
+
     WatsChatTheme(darkTheme = darkTheme) {
         var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
         DisposableEffect(Unit) {
@@ -113,18 +120,40 @@ fun WatsChatRootApp() {
             onDispose { Firebase.auth.removeAuthStateListener(listener) }
         }
 
-        if (currentUser == null) {
-            AuthScreen(
-                onAuthSuccess = {
-                    currentUser = Firebase.auth.currentUser
+        when {
+            currentUser != null -> {
+                val uid = currentUser!!.uid
+                key("cloud_$uid") {
+                    AuthenticatedWatsChatShell(
+                        currentUserId = uid,
+                        localSessionProfile = null,
+                        themePreferences = themePreferences
+                    )
                 }
-            )
-        } else {
-            val uid = currentUser!!.uid
-            key(uid) {
-                AuthenticatedWatsChatShell(
-                    currentUserId = uid,
-                    themePreferences = themePreferences
+            }
+            localSession != null -> {
+                val session = localSession!!
+                key("local_${session.uid}") {
+                    AuthenticatedWatsChatShell(
+                        currentUserId = session.uid,
+                        localSessionProfile = session,
+                        themePreferences = themePreferences
+                    )
+                }
+            }
+            else -> {
+                AuthScreen(
+                    onAuthSuccess = {
+                        currentUser = Firebase.auth.currentUser
+                    },
+                    onInstantRegister = { profile ->
+                        scope.launch {
+                            themePreferences.saveLocalSession(profile)
+                        }
+                    },
+                    onSavePendingRegistration = { name, phone, photo ->
+                        themePreferences.savePendingRegistration(name, phone, photo)
+                    }
                 )
             }
         }
@@ -134,6 +163,7 @@ fun WatsChatRootApp() {
 @Composable
 private fun AuthenticatedWatsChatShell(
     currentUserId: String,
+    localSessionProfile: UserProfile?,
     themePreferences: ThemePreferences
 ) {
     val context = LocalContext.current
@@ -141,14 +171,31 @@ private fun AuthenticatedWatsChatShell(
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val dataSource: ChatDataSource = remember(currentUserId, localSessionProfile == null) {
+        if (localSessionProfile == null) {
+            val db = FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+            WatsChatRepository(db = db, themePreferences = themePreferences)
+        } else {
+            LocalChatDataSource(
+                context = context,
+                themePreferences = themePreferences,
+                initialProfile = localSessionProfile
+            )
+        }
+    }
+
+    val webSocketClient = remember(currentUserId) { WebSocketChatClient() }
+    DisposableEffect(webSocketClient) {
+        onDispose { webSocketClient.close() }
+    }
+    val webSocketStatus by webSocketClient.status.collectAsStateWithLifecycle()
+
     val mainViewModel: MainViewModel = viewModel(
-        key = currentUserId,
+        key = "${currentUserId}_${localSessionProfile == null}",
         factory = viewModelFactory {
             initializer {
-                val app = checkNotNull(this[APPLICATION_KEY])
-                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
                 MainViewModel(
-                    repository = WatsChatRepository(db),
+                    repository = dataSource,
                     themePreferences = themePreferences,
                     currentUserId = currentUserId
                 )
@@ -166,6 +213,21 @@ private fun AuthenticatedWatsChatShell(
     val themeMode by mainViewModel.themeMode.collectAsStateWithLifecycle()
     val readReceiptsEnabled by mainViewModel.readReceiptsEnabled.collectAsStateWithLifecycle()
     val enterToSend by mainViewModel.enterToSend.collectAsStateWithLifecycle()
+    val webSocketUrl by mainViewModel.webSocketUrl.collectAsStateWithLifecycle()
+    val webSocketEnabled by mainViewModel.webSocketEnabled.collectAsStateWithLifecycle()
+
+    val profile = (userProfileState as? UiState.Success)?.data
+    LaunchedEffect(webSocketEnabled, webSocketUrl, currentUserId, profile?.displayName) {
+        if (webSocketEnabled && webSocketUrl.isNotBlank()) {
+            webSocketClient.connect(
+                rawUrl = webSocketUrl,
+                userId = currentUserId,
+                displayName = profile?.displayName ?: localSessionProfile?.displayName ?: "أنا"
+            )
+        } else {
+            webSocketClient.disconnect()
+        }
+    }
 
     LaunchedEffect(Unit) {
         mainViewModel.events.collect { message ->
@@ -183,7 +245,6 @@ private fun AuthenticatedWatsChatShell(
     var showStatusComposer by remember { mutableStateOf(false) }
     var showAddContactDialog by remember { mutableStateOf(false) }
 
-    val profile = (userProfileState as? UiState.Success)?.data
     val contactsList = (contactsState as? UiState.Success)?.data.orEmpty()
     val totalUnreadChats = remember(chatsState, currentUserId) {
         (chatsState as? UiState.Success)?.data?.count {
@@ -523,17 +584,56 @@ private fun AuthenticatedWatsChatShell(
                             themeMode = themeMode,
                             readReceiptsEnabled = readReceiptsEnabled,
                             enterToSend = enterToSend,
+                            webSocketUrl = webSocketUrl,
+                            webSocketEnabled = webSocketEnabled,
+                            webSocketStatus = webSocketStatus,
+                            isCloudBacked = mainViewModel.isCloudBacked,
                             isBusy = isActionBusy,
                             onChangeThemeMode = mainViewModel::setThemeMode,
                             onToggleReadReceipts = mainViewModel::setReadReceipts,
                             onToggleEnterToSend = mainViewModel::setEnterToSend,
+                            onSaveWebSocketConfig = mainViewModel::setWebSocketConfig,
                             onUpdateProfile = mainViewModel::updateProfile,
                             onCopyHandle = { handle ->
                                 scope.launch {
                                     snackbarHostState.showSnackbar("تم نسخ المعرّف @$handle")
                                 }
                             },
+                            onLinkGoogleCloudClick = {
+                                scope.launch {
+                                    profile?.let {
+                                        themePreferences.savePendingRegistration(
+                                            name = it.displayName,
+                                            phone = it.phoneNumber,
+                                            photoBase64 = it.photoBase64
+                                        )
+                                    }
+                                    onGoogleSignInClicked(
+                                        context = context,
+                                        credentialManager = credentialManager,
+                                        onAuthSuccess = {
+                                            scope.launch {
+                                                themePreferences.clearLocalSession()
+                                                snackbarHostState.showSnackbar("تم ربط حسابك السحابي بنجاح")
+                                            }
+                                        },
+                                        onAuthError = { msg ->
+                                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                                        },
+                                        scope = scope,
+                                        onAuthCancelled = { _ ->
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("تعذر فتح حساب Google على هذا الجهاز حالياً")
+                                            }
+                                        }
+                                    )
+                                }
+                            },
                             onSignOutClick = {
+                                scope.launch {
+                                    webSocketClient.disconnect()
+                                    themePreferences.clearLocalSession()
+                                }
                                 signOut(
                                     credentialManager = credentialManager,
                                     scope = scope,
@@ -554,14 +654,11 @@ private fun AuthenticatedWatsChatShell(
                             key = "${currentUserId}_$chatId",
                             factory = viewModelFactory {
                                 initializer {
-                                    val app = checkNotNull(this[APPLICATION_KEY])
-                                    val db = FirebaseFirestore.getInstance(
-                                        app.getString(R.string.firestore_database_id)
-                                    )
                                     ChatDetailViewModel(
-                                        repository = WatsChatRepository(db),
+                                        repository = dataSource,
                                         currentUserId = currentUserId,
-                                        chatId = chatId
+                                        chatId = chatId,
+                                        webSocketClient = webSocketClient
                                     )
                                 }
                             }
@@ -572,6 +669,9 @@ private fun AuthenticatedWatsChatShell(
                             userProfile = profile,
                             readReceiptsEnabled = readReceiptsEnabled,
                             enterToSend = enterToSend,
+                            webSocketUrl = webSocketUrl,
+                            webSocketEnabled = webSocketEnabled,
+                            onSaveWebSocketConfig = mainViewModel::setWebSocketConfig,
                             onBack = { navController.popBackStack() },
                             onStartCall = { receiverUid, receiverName, callType ->
                                 val p = profile ?: return@ChatDetailScreen

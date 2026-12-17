@@ -7,6 +7,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.model.Contact
@@ -15,6 +16,7 @@ import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.ui.screens.ContactsScreen
 import com.example.ui.theme.WatsChatTheme
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -221,5 +223,132 @@ class ExampleRobolectricTest {
         val yesterday = com.google.firebase.Timestamp(yesterdayCal.time)
         assertEquals("أمس", com.example.ui.components.formatMessageDayLabel(yesterday))
         assertTrue(com.example.ui.components.formatMessageDayKey(now).matches(Regex("""\d{4}-\d{2}-\d{2}""")))
+    }
+
+    @Test
+    fun `phone normalization handles local zeros and arabic numerals`() {
+        assertEquals("+9647701234567", com.example.auth.normalizePhoneToE164("+964", "0770 123 4567"))
+        assertEquals("+9647701234567", com.example.auth.normalizePhoneToE164("+964", "٠٧٧٠١٢٣٤٥٦٧"))
+        assertEquals("+966501234567", com.example.auth.normalizePhoneToE164("+964", "+966501234567"))
+        assertTrue(com.example.auth.isValidE164Phone("+9647701234567"))
+        assertTrue(!com.example.auth.isValidE164Phone("123"))
+    }
+
+    @Test
+    fun `auth screen instant registration enters app immediately with name and phone`() {
+        var registeredProfile: UserProfile? = null
+        composeRule.setContent {
+            WatsChatTheme {
+                com.example.ui.auth.AuthScreen(
+                    onAuthSuccess = {},
+                    onInstantRegister = { registeredProfile = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("auth_name_input").performScrollTo().performTextInput("حسن محمد")
+        composeRule.onNodeWithTag("phone_number_input").performScrollTo().performTextInput("07701234567")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("instant_register_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("حسن محمد", registeredProfile?.displayName)
+        assertEquals("+9647701234567", registeredProfile?.phoneNumber)
+    }
+
+    @Test
+    fun `websocket client parses incoming json message typing and plain text frames`() {
+        val client = com.example.data.network.WebSocketChatClient()
+        client.setActiveChat("room_1", "u_me", "حسن")
+
+        val receivedMessages = mutableListOf<com.example.data.network.WebSocketIncomingMessage>()
+        val typingEvents = mutableListOf<com.example.data.network.WebSocketTypingEvent>()
+
+        kotlinx.coroutines.runBlocking {
+            val job1 = launch(kotlinx.coroutines.Dispatchers.Unconfined) {
+                client.incomingMessages.collect { receivedMessages.add(it) }
+            }
+            val job2 = launch(kotlinx.coroutines.Dispatchers.Unconfined) {
+                client.typingEvents.collect { typingEvents.add(it) }
+            }
+
+            // Echo from same sender should be ignored
+            client.handleIncomingFrame(
+                """{"type":"message","id":"m_self","chatId":"room_1","senderId":"u_me","senderName":"حسن","text":"مرحباً"}"""
+            )
+            // Message from peer should be emitted
+            client.handleIncomingFrame(
+                """{"type":"message","id":"m_peer","chatId":"room_1","senderId":"u_2","senderName":"أحمد","text":"أهلاً بك عبر سوكيت!","timestamp":1700000000000}"""
+            )
+            // Typing event from peer
+            client.handleIncomingFrame(
+                """{"type":"typing","chatId":"room_1","senderId":"u_2","senderName":"أحمد","isTyping":true}"""
+            )
+            // Plain text fallback frame
+            client.handleIncomingFrame("رسالة نصية مباشرة")
+
+            job1.cancel()
+            job2.cancel()
+        }
+
+        assertEquals(2, receivedMessages.size)
+        assertEquals("أهلاً بك عبر سوكيت!", receivedMessages[0].text)
+        assertEquals("رسالة نصية مباشرة", receivedMessages[1].text)
+        assertEquals(1, typingEvents.size)
+        assertEquals("أحمد", typingEvents[0].senderName)
+        client.close()
+    }
+
+    @Test
+    fun `settings screen shows phone number profile photo picker and websocket config`() {
+        val profile = UserProfile(
+            uid = "u_me",
+            displayName = "حسن",
+            phoneNumber = "+9647701234567",
+            handle = "hasan_1",
+            about = "متاح"
+        )
+        var savedWsUrl: String? = null
+        var savedWsEnabled = false
+
+        composeRule.setContent {
+            WatsChatTheme {
+                com.example.ui.screens.SettingsAndProfileScreen(
+                    userProfile = profile,
+                    themeMode = com.example.data.model.ThemeMode.SYSTEM,
+                    readReceiptsEnabled = true,
+                    enterToSend = false,
+                    webSocketUrl = "wss://chat.example.com/ws",
+                    webSocketEnabled = false,
+                    isCloudBacked = false,
+                    isBusy = false,
+                    onChangeThemeMode = {},
+                    onToggleReadReceipts = {},
+                    onToggleEnterToSend = {},
+                    onSaveWebSocketConfig = { url, enabled ->
+                        savedWsUrl = url
+                        savedWsEnabled = enabled
+                    },
+                    onUpdateProfile = { _, _, _, _, _, _ -> },
+                    onCopyHandle = {},
+                    onSignOutClick = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("+9647701234567").assertIsDisplayed()
+        composeRule.onNodeWithTag("websocket_settings_item").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("websocket_enabled_switch").performClick()
+        composeRule.onNodeWithTag("save_websocket_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("wss://chat.example.com/ws", savedWsUrl)
+        assertTrue(savedWsEnabled)
+
+        composeRule.onNodeWithTag("edit_profile_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("change_profile_photo_button").assertIsDisplayed()
     }
 }

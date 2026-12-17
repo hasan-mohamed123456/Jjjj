@@ -26,9 +26,11 @@ data class UserProfile(
     val uid: String = "",
     val displayName: String = "",
     val email: String? = null,
+    val phoneNumber: String? = null,
     val handle: String = "",
     val about: String = "مرحباً! أستخدم واتس شات",
     val photoUrl: String? = null,
+    val photoBase64: String? = null,
     val online: Boolean = true,
     @ServerTimestamp val lastSeen: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -44,6 +46,7 @@ data class PublicHandle(
     val displayName: String = "",
     val about: String = "",
     val photoUrl: String? = null,
+    val photoBase64: String? = null,
     val online: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -58,6 +61,7 @@ data class Contact(
     val displayName: String = "",
     val about: String = "",
     val photoUrl: String? = null,
+    val photoBase64: String? = null,
     val blocked: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

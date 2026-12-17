@@ -9,6 +9,7 @@ import com.example.data.model.Contact
 import com.example.data.model.PublicHandle
 import com.example.data.model.StatusUpdate
 import com.example.data.model.UserProfile
+import com.example.data.preferences.ThemePreferences
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -29,17 +30,21 @@ import kotlinx.coroutines.tasks.await
 
 class WatsChatRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
-) {
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val themePreferences: ThemePreferences? = null
+) : ChatDataSource {
+    override val isCloudBacked: Boolean = true
+
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
+        db = FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        ),
+        themePreferences = ThemePreferences(context.applicationContext)
     )
 
     private fun requireUserId(): String {
         return auth.currentUser?.uid
-            ?: throw IllegalStateException("يجب تسجيل الدخول عبر Google قبل الوصول إلى البيانات.")
+            ?: throw IllegalStateException("يجب تسجيل الدخول قبل الوصول إلى البيانات السحابية.")
     }
 
     private fun <T> wrapFlow(
@@ -60,7 +65,7 @@ class WatsChatRepository(
 
     // --- REALTIME STREAMS ---
 
-    fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
+    override fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Session user mismatch" }
         val path = "users/$uid"
@@ -82,7 +87,7 @@ class WatsChatRepository(
         )
     }
 
-    fun observeContacts(userId: String): Flow<List<Contact>> = flow {
+    override fun observeContacts(userId: String): Flow<List<Contact>> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Session user mismatch" }
         val path = "users/$uid/contacts"
@@ -102,7 +107,7 @@ class WatsChatRepository(
         )
     }
 
-    fun observeChats(userId: String): Flow<List<ChatThread>> = flow {
+    override fun observeChats(userId: String): Flow<List<ChatThread>> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Session user mismatch" }
         val path = "chats"
@@ -126,7 +131,7 @@ class WatsChatRepository(
         )
     }
 
-    fun observeChat(userId: String, chatId: String): Flow<ChatThread?> = flow {
+    override fun observeChat(userId: String, chatId: String): Flow<ChatThread?> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Session user mismatch" }
         require(chatId.isNotBlank()) { "Chat ID required" }
@@ -149,7 +154,7 @@ class WatsChatRepository(
         )
     }
 
-    fun observeMessages(userId: String, chatId: String): Flow<List<ChatMessage>> = flow {
+    override fun observeMessages(userId: String, chatId: String): Flow<List<ChatMessage>> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Session user mismatch" }
         require(chatId.isNotBlank()) { "Chat ID required" }
@@ -177,7 +182,7 @@ class WatsChatRepository(
         )
     }
 
-    fun observeStatuses(userId: String): Flow<List<StatusUpdate>> = flow {
+    override fun observeStatuses(userId: String): Flow<List<StatusUpdate>> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Session user mismatch" }
         val path = "statuses"
@@ -204,7 +209,7 @@ class WatsChatRepository(
         )
     }
 
-    fun observeCalls(userId: String): Flow<List<CallRecord>> = flow {
+    override fun observeCalls(userId: String): Flow<List<CallRecord>> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Session user mismatch" }
         val path = "calls"
@@ -227,11 +232,15 @@ class WatsChatRepository(
 
     // --- ACCOUNT & PROFILE ---
 
-    suspend fun ensureUserInitialized(): Result<UserProfile> {
+    override suspend fun ensureUserInitialized(): Result<UserProfile> {
         val uid = auth.currentUser?.uid
         val path = "users/${uid ?: "unauthenticated"}"
         return try {
             val currentUser = auth.currentUser ?: error("المستخدم غير مسجل الدخول")
+            val (pendingName, pendingPhone, pendingPhoto) = themePreferences?.consumePendingRegistration()
+                ?: Triple(null, null, null)
+            val phone = (currentUser.phoneNumber ?: pendingPhone)?.take(30)?.takeIf { it.isNotBlank() }
+
             val userRef = db.collection("users").document(currentUser.uid)
             val existing = userRef.get().await()
             if (existing.exists()) {
@@ -239,33 +248,61 @@ class WatsChatRepository(
                     UserProfile::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 ) ?: UserProfile(uid = currentUser.uid)
-                userRef.update(
-                    mapOf(
-                        "online" to true,
-                        "lastSeen" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val resolvedPhone = phone ?: profile.phoneNumber
+                val resolvedPhoto = pendingPhoto?.takeIf { it.length <= 65_000 } ?: profile.photoBase64
+                val resolvedName = pendingName?.take(80)?.takeIf { it.isNotBlank() && profile.displayName == "مستخدم واتس شات" }
+                    ?: profile.displayName
+                val updates = mutableMapOf<String, Any>(
+                    "online" to true,
+                    "lastSeen" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (!resolvedPhone.isNullOrBlank() && resolvedPhone != profile.phoneNumber) {
+                    updates["phoneNumber"] = resolvedPhone
+                }
+                if (!resolvedPhoto.isNullOrBlank() && resolvedPhoto != profile.photoBase64) {
+                    updates["photoBase64"] = resolvedPhoto
+                }
+                if (resolvedName != profile.displayName) {
+                    updates["displayName"] = resolvedName
+                }
+                userRef.update(updates).await()
                 if (profile.handle.isNotBlank()) {
                     val handleRef = db.collection("handles").document(profile.handle)
                     val handleSnap = handleRef.get().await()
                     if (handleSnap.exists()) {
-                        handleRef.update(
-                            mapOf(
-                                "online" to true,
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        ).await()
+                        val handleUpdates = mutableMapOf<String, Any>(
+                            "online" to true,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        if (!resolvedPhoto.isNullOrBlank() && resolvedPhoto != profile.photoBase64) {
+                            handleUpdates["photoBase64"] = resolvedPhoto
+                        }
+                        if (resolvedName != profile.displayName) {
+                            handleUpdates["displayName"] = resolvedName
+                        }
+                        handleRef.update(handleUpdates).await()
                     }
                 }
-                Result.success(profile.copy(online = true))
+                Result.success(
+                    profile.copy(
+                        displayName = resolvedName,
+                        phoneNumber = resolvedPhone,
+                        photoBase64 = resolvedPhoto,
+                        online = true
+                    )
+                )
             } else {
-                val rawName = currentUser.displayName?.trim()?.take(80)?.takeIf { it.isNotEmpty() }
+                val rawName = pendingName?.trim()?.take(80)?.takeIf { it.isNotEmpty() }
+                    ?: currentUser.displayName?.trim()?.take(80)?.takeIf { it.isNotEmpty() }
                     ?: currentUser.email?.substringBefore("@")?.take(80)?.takeIf { it.isNotEmpty() }
+                    ?: phone?.take(30)?.takeIf { it.isNotEmpty() }
                     ?: "مستخدم واتس شات"
                 val baseHandle = sanitizeHandle(
                     currentUser.email?.substringBefore("@")
                         ?: currentUser.displayName
+                        ?: pendingName
+                        ?: phone?.let { "p_${it.filter { c -> c.isDigit() }.takeLast(6)}" }
                         ?: "user"
                 )
                 val suffix = currentUser.uid.lowercase().replace(Regex("[^a-z0-9]"), "").take(4)
@@ -277,6 +314,7 @@ class WatsChatRepository(
                     candidateHandle = "u_${currentUser.uid.lowercase().replace(Regex("[^a-z0-9]"), "").take(16)}"
                 }
                 val photoUrl = currentUser.photoUrl?.toString()?.take(500)?.takeIf { it.isNotBlank() }
+                val photoBase64 = pendingPhoto?.takeIf { it.length <= 65_000 }
                 val email = currentUser.email?.take(150)?.takeIf { it.isNotBlank() }
                 val defaultAbout = "مرحباً! أستخدم واتس شات"
 
@@ -284,9 +322,11 @@ class WatsChatRepository(
                     "uid" to currentUser.uid,
                     "displayName" to rawName,
                     "email" to email,
+                    "phoneNumber" to phone,
                     "handle" to candidateHandle,
                     "about" to defaultAbout,
                     "photoUrl" to photoUrl,
+                    "photoBase64" to photoBase64,
                     "online" to true,
                     "lastSeen" to FieldValue.serverTimestamp(),
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -299,6 +339,7 @@ class WatsChatRepository(
                     "displayName" to rawName,
                     "about" to defaultAbout,
                     "photoUrl" to photoUrl,
+                    "photoBase64" to photoBase64,
                     "online" to true,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -315,9 +356,11 @@ class WatsChatRepository(
                         uid = currentUser.uid,
                         displayName = rawName,
                         email = email,
+                        phoneNumber = phone,
                         handle = candidateHandle,
                         about = defaultAbout,
                         photoUrl = photoUrl,
+                        photoBase64 = photoBase64,
                         online = true
                     )
                 )
@@ -330,7 +373,7 @@ class WatsChatRepository(
         }
     }
 
-    suspend fun updatePresence(online: Boolean): Result<Unit> {
+    override suspend fun updatePresence(online: Boolean): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.success(Unit)
         val path = "users/$uid"
         return try {
@@ -365,11 +408,12 @@ class WatsChatRepository(
         }
     }
 
-    suspend fun updateProfile(
+    override suspend fun updateProfile(
         currentProfile: UserProfile,
         displayName: String,
         about: String,
-        requestedHandle: String
+        requestedHandle: String,
+        photoBase64: String?
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
         val path = "users/${uid ?: "unauthenticated"}"
@@ -382,6 +426,8 @@ class WatsChatRepository(
             require(HANDLE_REGEX.matches(cleanHandle)) {
                 "المعرّف يجب أن يكون من 3 إلى 30 حرفاً إنجليزياً صغيراً أو أرقام أو _"
             }
+            val normalizedPhoto = photoBase64?.takeIf { it.isNotBlank() } ?: ""
+            require(normalizedPhoto.length <= 65_000) { "حجم الصورة كبير جداً" }
 
             val userRef = db.collection("users").document(activeUid)
             val oldHandle = currentProfile.handle
@@ -397,6 +443,7 @@ class WatsChatRepository(
                     "displayName" to cleanName,
                     "about" to cleanAbout,
                     "photoUrl" to currentProfile.photoUrl?.take(500)?.takeIf { it.isNotBlank() },
+                    "photoBase64" to normalizedPhoto.takeIf { it.isNotBlank() },
                     "online" to currentProfile.online,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -413,6 +460,7 @@ class WatsChatRepository(
                         "displayName" to cleanName,
                         "about" to cleanAbout,
                         "handle" to cleanHandle,
+                        "photoBase64" to normalizedPhoto,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -424,6 +472,7 @@ class WatsChatRepository(
                     mapOf(
                         "displayName" to cleanName,
                         "about" to cleanAbout,
+                        "photoBase64" to normalizedPhoto,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -433,6 +482,7 @@ class WatsChatRepository(
                         mapOf(
                             "displayName" to cleanName,
                             "about" to cleanAbout,
+                            "photoBase64" to normalizedPhoto,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -450,7 +500,7 @@ class WatsChatRepository(
 
     // --- CONTACTS ---
 
-    suspend fun addContactByHandle(rawHandle: String): Result<Contact> {
+    override suspend fun addContactByHandle(rawHandle: String): Result<Contact> {
         val uid = auth.currentUser?.uid
         val normalized = rawHandle.trim().lowercase().removePrefix("@")
         val path = "handles/$normalized"
@@ -475,12 +525,14 @@ class WatsChatRepository(
             val contactRef = db.collection("users").document(activeUid)
                 .collection("contacts").document(publicHandle.uid)
             val existingContact = contactRef.get().await()
+            val safePhotoBase64 = publicHandle.photoBase64?.takeIf { it.isNotBlank() && it.length <= 65_000 }
             if (existingContact.exists()) {
                 val updates = mutableMapOf<String, Any?>(
                     "handle" to publicHandle.handle,
                     "displayName" to publicHandle.displayName,
                     "about" to publicHandle.about,
                     "photoUrl" to publicHandle.photoUrl?.take(500)?.takeIf { it.isNotBlank() },
+                    "photoBase64" to safePhotoBase64,
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null } as Map<String, Any>
                 contactRef.update(updates).await()
@@ -491,6 +543,7 @@ class WatsChatRepository(
                     "displayName" to publicHandle.displayName,
                     "about" to publicHandle.about,
                     "photoUrl" to publicHandle.photoUrl?.take(500)?.takeIf { it.isNotBlank() },
+                    "photoBase64" to safePhotoBase64,
                     "blocked" to false,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -506,6 +559,7 @@ class WatsChatRepository(
                     displayName = publicHandle.displayName,
                     about = publicHandle.about,
                     photoUrl = publicHandle.photoUrl,
+                    photoBase64 = safePhotoBase64,
                     blocked = false
                 )
             )
@@ -517,7 +571,7 @@ class WatsChatRepository(
         }
     }
 
-    suspend fun toggleBlockContact(contactId: String, blocked: Boolean): Result<Unit> {
+    override suspend fun toggleBlockContact(contactId: String, blocked: Boolean): Result<Unit> {
         val uid = auth.currentUser?.uid
         val path = "users/${uid ?: "unauthenticated"}/contacts/$contactId"
         return try {
@@ -540,7 +594,7 @@ class WatsChatRepository(
         }
     }
 
-    suspend fun deleteContact(contactId: String): Result<Unit> {
+    override suspend fun deleteContact(contactId: String): Result<Unit> {
         val uid = auth.currentUser?.uid
         val path = "users/${uid ?: "unauthenticated"}/contacts/$contactId"
         return try {
@@ -561,7 +615,7 @@ class WatsChatRepository(
 
     // --- CHATS ---
 
-    suspend fun getOrCreateSelfChat(userProfile: UserProfile): Result<String> {
+    override suspend fun getOrCreateSelfChat(userProfile: UserProfile): Result<String> {
         val uid = auth.currentUser?.uid
         val chatId = "self_${uid ?: "unauthenticated"}"
         val path = "chats/$chatId"
@@ -602,7 +656,7 @@ class WatsChatRepository(
         }
     }
 
-    suspend fun getOrCreateDirectChat(
+    override suspend fun getOrCreateDirectChat(
         userProfile: UserProfile,
         contact: Contact
     ): Result<String> {
@@ -653,7 +707,7 @@ class WatsChatRepository(
         }
     }
 
-    suspend fun createGroupChat(
+    override suspend fun createGroupChat(
         userProfile: UserProfile,
         title: String,
         selectedContacts: List<Contact>
@@ -707,7 +761,7 @@ class WatsChatRepository(
         }
     }
 
-    suspend fun toggleChatFlag(
+    override suspend fun toggleChatFlag(
         chat: ChatThread,
         field: String,
         enabled: Boolean
@@ -741,10 +795,10 @@ class WatsChatRepository(
         }
     }
 
-    suspend fun markChatRead(
+    override suspend fun markChatRead(
         chat: ChatThread,
         messages: List<ChatMessage>,
-        updateReadReceipts: Boolean = true
+        updateReadReceipts: Boolean
     ): Result<Unit> {
         val path = "chats/${chat.id}"
         return try {
@@ -792,12 +846,13 @@ class WatsChatRepository(
 
     // --- MESSAGES ---
 
-    suspend fun sendMessage(
+    override suspend fun sendMessage(
         chat: ChatThread,
         senderName: String,
         text: String,
-        imageBase64: String? = null,
-        replyTo: ChatMessage? = null
+        imageBase64: String?,
+        replyTo: ChatMessage?,
+        customMessageId: String?
     ): Result<Unit> {
         val path = "chats/${chat.id}/messages"
         return try {
@@ -813,7 +868,12 @@ class WatsChatRepository(
                 else -> cleanText
             }.take(500)
 
-            val msgRef = db.collection("chats").document(chat.id).collection("messages").document()
+            val messagesCollection = db.collection("chats").document(chat.id).collection("messages")
+            val msgRef = if (!customMessageId.isNullOrBlank()) {
+                messagesCollection.document(customMessageId.take(128))
+            } else {
+                messagesCollection.document()
+            }
             val msgPayload = mutableMapOf<String, Any?>(
                 "chatId" to chat.id,
                 "senderId" to uid,
@@ -864,7 +924,7 @@ class WatsChatRepository(
         }
     }
 
-    suspend fun toggleReaction(chatId: String, message: ChatMessage, emoji: String): Result<Unit> {
+    override suspend fun toggleReaction(chatId: String, message: ChatMessage, emoji: String): Result<Unit> {
         val path = "chats/$chatId/messages/${message.id}"
         return try {
             val uid = requireUserId()
@@ -887,7 +947,7 @@ class WatsChatRepository(
         }
     }
 
-    suspend fun toggleStarMessage(chatId: String, message: ChatMessage): Result<Unit> {
+    override suspend fun toggleStarMessage(chatId: String, message: ChatMessage): Result<Unit> {
         val path = "chats/$chatId/messages/${message.id}"
         return try {
             val uid = requireUserId()
@@ -913,7 +973,7 @@ class WatsChatRepository(
         }
     }
 
-    suspend fun deleteMessageForEveryone(chatId: String, message: ChatMessage): Result<Unit> {
+    override suspend fun deleteMessageForEveryone(chatId: String, message: ChatMessage): Result<Unit> {
         val path = "chats/$chatId/messages/${message.id}"
         return try {
             val uid = requireUserId()
@@ -938,7 +998,7 @@ class WatsChatRepository(
 
     // --- STATUS UPDATES ---
 
-    suspend fun postStatus(
+    override suspend fun postStatus(
         userProfile: UserProfile,
         text: String,
         backgroundColorHex: String,
@@ -973,7 +1033,7 @@ class WatsChatRepository(
         }
     }
 
-    suspend fun markStatusSeen(status: StatusUpdate): Result<Unit> {
+    override suspend fun markStatusSeen(status: StatusUpdate): Result<Unit> {
         val path = "statuses/${status.id}"
         return try {
             val uid = requireUserId()
@@ -994,7 +1054,7 @@ class WatsChatRepository(
         }
     }
 
-    suspend fun deleteStatus(statusId: String): Result<Unit> {
+    override suspend fun deleteStatus(statusId: String): Result<Unit> {
         val path = "statuses/$statusId"
         return try {
             requireUserId()
@@ -1010,7 +1070,7 @@ class WatsChatRepository(
 
     // --- CALLS ---
 
-    suspend fun startCall(
+    override suspend fun startCall(
         callerProfile: UserProfile,
         receiverUid: String,
         receiverName: String,
@@ -1056,7 +1116,7 @@ class WatsChatRepository(
         }
     }
 
-    suspend fun endCall(callId: String, durationSeconds: Long): Result<Unit> {
+    override suspend fun endCall(callId: String, durationSeconds: Long): Result<Unit> {
         val path = "calls/$callId"
         return try {
             requireUserId()
@@ -1077,7 +1137,7 @@ class WatsChatRepository(
         }
     }
 
-    suspend fun deleteCall(callId: String): Result<Unit> {
+    override suspend fun deleteCall(callId: String): Result<Unit> {
         val path = "calls/$callId"
         return try {
             requireUserId()

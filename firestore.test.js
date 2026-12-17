@@ -60,8 +60,10 @@ test("Users & PII isolation: owner can create/update/read, other user denied", a
       uid: ALICE_UID,
       displayName: "Alice",
       email: "alice@example.com",
+      phoneNumber: "+9647701234567",
       handle: "alice_1",
       about: "مرحباً! أستخدم واتس شات",
+      photoBase64: "AAAA",
       online: true,
       lastSeen: past,
       createdAt: past,
@@ -69,12 +71,21 @@ test("Users & PII isolation: owner can create/update/read, other user denied", a
     })
   );
 
-  // Partial update succeeds
+  // Partial update succeeds (including avatar update)
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       about: "متاح للدردشة",
+      photoBase64: "BBBB",
       online: false,
       lastSeen: new Date(Date.now() - 1000),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Oversized avatar rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      photoBase64: "A".repeat(65001),
       updatedAt: new Date(Date.now() - 1000),
     })
   );

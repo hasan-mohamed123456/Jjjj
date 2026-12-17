@@ -422,6 +422,7 @@ private fun ContactManagementRow(
             UserAvatar(
                 name = contact.displayName,
                 photoUrl = contact.photoUrl,
+                photoBase64 = contact.photoBase64,
                 hasUnseenStatus = hasUnseenStatus && !contact.blocked,
                 size = 52.dp
             )

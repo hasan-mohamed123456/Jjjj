@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
@@ -68,6 +69,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -99,6 +101,8 @@ import com.example.data.model.ChatMessage
 import com.example.data.model.ChatThread
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
+import com.example.data.network.WebSocketStatus
+import com.example.data.network.WebSocketStatusInfo
 import com.example.ui.components.ChatWallpaperBackground
 import com.example.ui.components.MessageStatusTicks
 import com.example.ui.components.UserAvatar
@@ -122,6 +126,9 @@ fun ChatDetailScreen(
     userProfile: UserProfile?,
     readReceiptsEnabled: Boolean,
     enterToSend: Boolean,
+    webSocketUrl: String = "",
+    webSocketEnabled: Boolean = false,
+    onSaveWebSocketConfig: (url: String, enabled: Boolean) -> Unit = { _, _ -> },
     onBack: () -> Unit,
     onStartCall: (receiverUid: String, receiverName: String, callType: String) -> Unit
 ) {
@@ -135,6 +142,16 @@ fun ChatDetailScreen(
     val messagesState by viewModel.messages.collectAsStateWithLifecycle()
     val replyingTo by viewModel.replyingTo.collectAsStateWithLifecycle()
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
+    val typingIndicator by viewModel.typingIndicator.collectAsStateWithLifecycle()
+    val webSocketStatus by viewModel.webSocketStatus.collectAsStateWithLifecycle()
+
+    val senderDisplayName = userProfile?.displayName ?: "أنا"
+    DisposableEffect(viewModel.chatId, senderDisplayName) {
+        viewModel.joinSocketChat(senderDisplayName)
+        onDispose {
+            viewModel.leaveSocketChat(senderDisplayName)
+        }
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -146,7 +163,7 @@ fun ChatDetailScreen(
                 if (base64 != null) {
                     viewModel.sendImage(
                         chatThread = currentChat,
-                        senderName = userProfile?.displayName ?: "أنا",
+                        senderName = senderDisplayName,
                         caption = "",
                         imageBase64 = base64
                     )
@@ -172,6 +189,10 @@ fun ChatDetailScreen(
         isSendingImage = isSending,
         readReceiptsEnabled = readReceiptsEnabled,
         enterToSend = enterToSend,
+        typingIndicator = typingIndicator,
+        webSocketStatus = webSocketStatus,
+        webSocketUrl = webSocketUrl,
+        webSocketEnabled = webSocketEnabled,
         snackbarHostState = snackbarHostState,
         onBack = onBack,
         onStartCall = onStartCall,
@@ -179,8 +200,12 @@ fun ChatDetailScreen(
             viewModel.markRead(chat, messages, readReceiptsEnabled)
         },
         onSendText = { chat, text ->
-            viewModel.sendText(chat, userProfile?.displayName ?: "أنا", text)
+            viewModel.sendText(chat, senderDisplayName, text)
         },
+        onComposerChanged = { text ->
+            viewModel.onComposerTextChanged(senderDisplayName, text)
+        },
+        onSaveWebSocketConfig = onSaveWebSocketConfig,
         onPickImage = {
             photoPickerLauncher.launch(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -204,11 +229,17 @@ fun ChatDetailContent(
     isSendingImage: Boolean,
     readReceiptsEnabled: Boolean,
     enterToSend: Boolean,
+    typingIndicator: String? = null,
+    webSocketStatus: WebSocketStatusInfo = WebSocketStatusInfo(),
+    webSocketUrl: String = "",
+    webSocketEnabled: Boolean = false,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     onBack: () -> Unit,
     onStartCall: (receiverUid: String, receiverName: String, callType: String) -> Unit,
     onMarkRead: (ChatThread, List<ChatMessage>) -> Unit,
     onSendText: (ChatThread, String) -> Unit,
+    onComposerChanged: (String) -> Unit = {},
+    onSaveWebSocketConfig: (String, Boolean) -> Unit = { _, _ -> },
     onPickImage: () -> Unit,
     onSetReplyTarget: (ChatMessage?) -> Unit,
     onToggleReaction: (ChatMessage, String) -> Unit,
@@ -223,6 +254,7 @@ fun ChatDetailContent(
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showEmojiStrip by remember { mutableStateOf(false) }
+    var showWebSocketDialog by remember { mutableStateOf(false) }
     var selectedMessageForMenu by remember { mutableStateOf<ChatMessage?>(null) }
 
     val listState = rememberLazyListState()
@@ -252,9 +284,11 @@ fun ChatDetailContent(
 
     val chatTitle = currentChat?.resolveTitle(currentUserId) ?: "المحادثة"
     val otherUid = currentChat?.memberUids?.firstOrNull { it != currentUserId }
-    val chatSubtitle = when (currentChat?.chatType) {
-        "self" -> "ملاحظاتك الشخصية"
-        "group" -> "${currentChat.memberUids.size} أعضاء"
+    val chatSubtitle = when {
+        !typingIndicator.isNullOrBlank() -> typingIndicator
+        webSocketStatus.status == WebSocketStatus.CONNECTED -> "متصل مباشرة عبر WebSocket"
+        currentChat?.chatType == "self" -> "ملاحظاتك الشخصية"
+        currentChat?.chatType == "group" -> "${currentChat.memberUids.size} أعضاء"
         else -> "متصل عبر واتس شات"
     }
 
@@ -294,7 +328,11 @@ fun ChatDetailContent(
                             Text(
                                 text = chatSubtitle,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (!typingIndicator.isNullOrBlank() || webSocketStatus.status == WebSocketStatus.CONNECTED) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 maxLines = 1
                             )
                         }
@@ -304,6 +342,22 @@ fun ChatDetailContent(
                     containerColor = watsColors.topBarContainer
                 ),
                 actions = {
+                    IconButton(
+                        onClick = { showWebSocketDialog = true },
+                        modifier = Modifier.testTag("websocket_status_button")
+                    ) {
+                        val tint = when (webSocketStatus.status) {
+                            WebSocketStatus.CONNECTED -> watsColors.unreadBadge
+                            WebSocketStatus.ERROR -> MaterialTheme.colorScheme.error
+                            WebSocketStatus.CONNECTING, WebSocketStatus.RECONNECTING -> MaterialTheme.colorScheme.primary
+                            WebSocketStatus.DISCONNECTED -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Icon(
+                            imageVector = Icons.Filled.Hub,
+                            contentDescription = "حالة WebSocket: ${webSocketStatus.status.labelAr}",
+                            tint = tint
+                        )
+                    }
                     if (currentChat?.chatType == "direct" && otherUid != null) {
                         IconButton(
                             onClick = { onStartCall(otherUid, chatTitle, "video") },
@@ -567,7 +621,10 @@ fun ChatDetailContent(
                             }
                             OutlinedTextField(
                                 value = messageText,
-                                onValueChange = { messageText = it },
+                                onValueChange = {
+                                    messageText = it
+                                    onComposerChanged(it)
+                                },
                                 placeholder = { Text(stringResource(R.string.type_message_hint)) },
                                 maxLines = 4,
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -725,6 +782,19 @@ fun ChatDetailContent(
                 }
             }
         }
+    }
+
+    if (showWebSocketDialog) {
+        WebSocketConfigDialog(
+            initialUrl = webSocketUrl,
+            initialEnabled = webSocketEnabled,
+            statusInfo = webSocketStatus,
+            onDismiss = { showWebSocketDialog = false },
+            onSave = { url, enabled ->
+                onSaveWebSocketConfig(url, enabled)
+                showWebSocketDialog = false
+            }
+        )
     }
 }
 

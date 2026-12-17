@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +65,7 @@ private val AvatarGradients = listOf(
 fun UserAvatar(
     name: String,
     photoUrl: String? = null,
+    photoBase64: String? = null,
     isGroup: Boolean = false,
     isSelf: Boolean = false,
     isOnline: Boolean = false,
@@ -79,6 +81,9 @@ fun UserAvatar(
             .padding(3.dp)
     } else {
         Modifier
+    }
+    val avatarBitmap = androidx.compose.runtime.remember(photoBase64) {
+        if (!photoBase64.isNullOrBlank()) decodeBase64ToBitmap(photoBase64) else null
     }
 
     Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
@@ -105,6 +110,14 @@ fun UserAvatar(
                         contentDescription = name,
                         tint = Color.White,
                         modifier = Modifier.size(size * 0.5f)
+                    )
+                }
+                avatarBitmap != null -> {
+                    androidx.compose.foundation.Image(
+                        bitmap = avatarBitmap.asImageBitmap(),
+                        contentDescription = name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
                 !photoUrl.isNullOrBlank() -> {
@@ -310,6 +323,36 @@ suspend fun compressUriToBase64(context: Context, uri: Uri): String? = withConte
         if (scaled != original) scaled.recycle()
         original.recycle()
         if (encoded.length <= 115_000) encoded else null
+    } catch (_: Exception) {
+        null
+    }
+}
+
+suspend fun compressAvatarToBase64(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
+    try {
+        val resolver = context.contentResolver
+        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return@withContext null
+        val original = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@withContext null
+        val maxDim = 256
+        val ratio = minOf(maxDim.toFloat() / original.width, maxDim.toFloat() / original.height, 1f)
+        val targetW = (original.width * ratio).toInt().coerceAtLeast(1)
+        val targetH = (original.height * ratio).toInt().coerceAtLeast(1)
+        val scaled = if (targetW != original.width || targetH != original.height) {
+            Bitmap.createScaledBitmap(original, targetW, targetH, true)
+        } else original
+
+        var quality = 80
+        var encoded: String
+        do {
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            quality -= 10
+        } while (encoded.length > 45_000 && quality >= 20)
+
+        if (scaled != original) scaled.recycle()
+        original.recycle()
+        if (encoded.length <= 60_000) encoded else null
     } catch (_: Exception) {
         null
     }

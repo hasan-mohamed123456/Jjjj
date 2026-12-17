@@ -2,15 +2,17 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated user's private profile with handle, status, and presence.",
+      "description": "Authenticated user's private profile with handle, status, phone, and avatar.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "description": "Firebase Auth UID" },
         "displayName": { "type": "string", "description": "Display name" },
         "email": { "type": "string", "description": "User email (owner-only PII)" },
+        "phoneNumber": { "type": "string", "description": "User verified phone number (owner-only PII)" },
         "handle": { "type": "string", "description": "Unique lowercase lookup handle" },
         "about": { "type": "string", "description": "Status bio text" },
         "photoUrl": { "type": "string", "description": "Optional avatar URL" },
+        "photoBase64": { "type": "string", "description": "Optional compressed JPEG base64 avatar" },
         "online": { "type": "boolean", "description": "Online presence flag" },
         "lastSeen": { "type": "string", "format": "date-time", "description": "Server timestamp of last activity" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation" },
@@ -28,6 +30,7 @@
         "displayName": { "type": "string", "description": "Public display name" },
         "about": { "type": "string", "description": "Public bio" },
         "photoUrl": { "type": "string", "description": "Optional public photo URL" },
+        "photoBase64": { "type": "string", "description": "Optional public compressed avatar" },
         "online": { "type": "boolean", "description": "Public online status" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
@@ -44,6 +47,7 @@
         "displayName": { "type": "string", "description": "Contact display name" },
         "about": { "type": "string", "description": "Contact bio" },
         "photoUrl": { "type": "string", "description": "Optional avatar URL" },
+        "photoBase64": { "type": "string", "description": "Optional compressed avatar" },
         "blocked": { "type": "boolean", "description": "Blocked state" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }

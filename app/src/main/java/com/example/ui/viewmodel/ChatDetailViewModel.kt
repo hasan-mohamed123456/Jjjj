@@ -3,12 +3,18 @@ package com.example.ui.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.firebase.WatsChatRepository
+import com.example.data.firebase.ChatDataSource
+import com.example.data.local.LocalChatDataSource
 import com.example.data.model.ChatMessage
 import com.example.data.model.ChatThread
 import com.example.data.model.UiState
+import com.example.data.network.WebSocketChatClient
+import com.example.data.network.WebSocketStatusInfo
+import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -16,14 +22,18 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.Date
+import java.util.UUID
 
 class ChatDetailViewModel(
-    private val repository: WatsChatRepository,
+    private val repository: ChatDataSource,
     val currentUserId: String,
-    val chatId: String
+    val chatId: String,
+    private val webSocketClient: WebSocketChatClient? = null
 ) : ViewModel() {
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -34,6 +44,65 @@ class ChatDetailViewModel(
 
     private val _isSending = MutableStateFlow(false)
     val isSending: StateFlow<Boolean> = _isSending.asStateFlow()
+
+    private val _liveSocketMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
+    private val _typingIndicator = MutableStateFlow<String?>(null)
+    val typingIndicator: StateFlow<String?> = _typingIndicator.asStateFlow()
+
+    val webSocketStatus: StateFlow<WebSocketStatusInfo> =
+        webSocketClient?.status ?: MutableStateFlow(WebSocketStatusInfo())
+
+    private var typingClearJob: Job? = null
+    private var lastTypingSentMillis: Long = 0L
+
+    init {
+        if (webSocketClient != null) {
+            viewModelScope.launch {
+                webSocketClient.incomingMessages.collect { incoming ->
+                    if (incoming.chatId == chatId) {
+                        if (repository is LocalChatDataSource) {
+                            repository.recordIncomingWebSocketMessage(incoming)
+                        } else {
+                            val ts = Timestamp(Date(incoming.timestampMillis))
+                            val socketMsg = ChatMessage(
+                                id = incoming.id,
+                                chatId = incoming.chatId,
+                                senderId = incoming.senderId,
+                                senderName = incoming.senderName,
+                                memberUids = listOf(currentUserId, incoming.senderId).distinct(),
+                                messageType = "text",
+                                text = incoming.text,
+                                readBy = listOf(incoming.senderId),
+                                createdAt = ts,
+                                updatedAt = ts,
+                                isPendingWrite = false
+                            )
+                            val existing = _liveSocketMessages.value
+                            if (existing.none { it.id == socketMsg.id }) {
+                                _liveSocketMessages.value = existing + socketMsg
+                            }
+                        }
+                    }
+                }
+            }
+            viewModelScope.launch {
+                webSocketClient.typingEvents.collect { evt ->
+                    if (evt.chatId == chatId && evt.senderId != currentUserId) {
+                        typingClearJob?.cancel()
+                        if (evt.isTyping) {
+                            _typingIndicator.value = "${evt.senderName} يكتب الآن..."
+                            typingClearJob = viewModelScope.launch {
+                                delay(3500L)
+                                _typingIndicator.value = null
+                            }
+                        } else {
+                            _typingIndicator.value = null
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     val chat: StateFlow<UiState<ChatThread?>> = repository.observeChat(currentUserId, chatId)
         .map<ChatThread?, UiState<ChatThread?>> { UiState.Success(it) }
@@ -52,7 +121,18 @@ class ChatDetailViewModel(
             initialValue = UiState.Loading
         )
 
-    val messages: StateFlow<UiState<List<ChatMessage>>> = repository.observeMessages(currentUserId, chatId)
+    val messages: StateFlow<UiState<List<ChatMessage>>> = combine(
+        repository.observeMessages(currentUserId, chatId),
+        _liveSocketMessages
+    ) { persisted, liveSocket ->
+        val seenIds = persisted.map { it.id }.toHashSet()
+        val merged = persisted + liveSocket.filter { it.id !in seenIds }
+        merged.sortedWith(
+            compareBy<ChatMessage> {
+                it.createdAt ?: Timestamp(Long.MAX_VALUE / 1000L, 0)
+            }.thenBy { it.id }
+        )
+    }
         .map<List<ChatMessage>, UiState<List<ChatMessage>>> { UiState.Success(it) }
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
@@ -68,6 +148,26 @@ class ChatDetailViewModel(
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = UiState.Loading
         )
+
+    fun joinSocketChat(displayName: String) {
+        webSocketClient?.setActiveChat(chatId, currentUserId, displayName)
+    }
+
+    fun leaveSocketChat(displayName: String) {
+        webSocketClient?.setActiveChat(null, currentUserId, displayName)
+    }
+
+    fun onComposerTextChanged(senderName: String, text: String) {
+        val client = webSocketClient ?: return
+        val now = System.currentTimeMillis()
+        if (text.isNotBlank() && now - lastTypingSentMillis > 1200L) {
+            lastTypingSentMillis = now
+            client.sendTyping(chatId, currentUserId, senderName, isTyping = true)
+        } else if (text.isBlank() && lastTypingSentMillis != 0L) {
+            lastTypingSentMillis = 0L
+            client.sendTyping(chatId, currentUserId, senderName, isTyping = false)
+        }
+    }
 
     fun setReplyTarget(message: ChatMessage?) {
         _replyingTo.value = message
@@ -88,12 +188,23 @@ class ChatDetailViewModel(
         if (trimmed.isEmpty()) return
         val reply = _replyingTo.value
         _replyingTo.value = null
+        val msgId = UUID.randomUUID().toString()
+        lastTypingSentMillis = 0L
+        webSocketClient?.sendTyping(chatThread.id, currentUserId, senderName, isTyping = false)
+        webSocketClient?.sendTextMessage(
+            chatId = chatThread.id,
+            messageId = msgId,
+            senderId = currentUserId,
+            senderName = senderName,
+            text = trimmed
+        )
         viewModelScope.launch {
             repository.sendMessage(
                 chat = chatThread,
                 senderName = senderName,
                 text = trimmed,
-                replyTo = reply
+                replyTo = reply,
+                customMessageId = msgId
             ).onFailure {
                 _events.tryEmit(it.localizedMessage ?: "تعذر إرسال الرسالة")
             }

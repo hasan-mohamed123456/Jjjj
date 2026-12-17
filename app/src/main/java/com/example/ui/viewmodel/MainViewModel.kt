@@ -3,7 +3,7 @@ package com.example.ui.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.firebase.WatsChatRepository
+import com.example.data.firebase.ChatDataSource
 import com.example.data.model.CallRecord
 import com.example.data.model.ChatThread
 import com.example.data.model.Contact
@@ -34,10 +34,13 @@ enum class ChatFilter(val labelAr: String) {
 }
 
 class MainViewModel(
-    private val repository: WatsChatRepository,
+    private val repository: ChatDataSource,
     private val themePreferences: ThemePreferences,
     val currentUserId: String
 ) : ViewModel() {
+
+    val isCloudBacked: Boolean
+        get() = repository.isCloudBacked
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events = _events.asSharedFlow()
@@ -55,6 +58,12 @@ class MainViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), true)
 
     val enterToSend: StateFlow<Boolean> = themePreferences.enterToSend
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
+
+    val webSocketUrl: StateFlow<String> = themePreferences.webSocketUrl
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), "")
+
+    val webSocketEnabled: StateFlow<Boolean> = themePreferences.webSocketEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
 
     val userProfile: StateFlow<UiState<UserProfile?>> = repository.observeUserProfile(currentUserId)
@@ -110,6 +119,10 @@ class MainViewModel(
         viewModelScope.launch { themePreferences.setEnterToSend(enabled) }
     }
 
+    fun setWebSocketConfig(url: String, enabled: Boolean) {
+        viewModelScope.launch { themePreferences.setWebSocketConfig(url, enabled) }
+    }
+
     suspend fun prepareSignOutCleanup() {
         repository.updatePresence(online = false)
     }
@@ -119,11 +132,12 @@ class MainViewModel(
         displayName: String,
         about: String,
         handle: String,
+        photoBase64: String? = currentProfile.photoBase64,
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
             _isActionBusy.value = true
-            repository.updateProfile(currentProfile, displayName, about, handle)
+            repository.updateProfile(currentProfile, displayName, about, handle, photoBase64)
                 .onSuccess {
                     _events.tryEmit("تم تحديث الملف الشخصي")
                     onSuccess()
