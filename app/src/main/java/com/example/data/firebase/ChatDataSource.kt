@@ -40,7 +40,15 @@ data class MessageContentDraft(
     val lockKeySalt: String? = null,
     val lockKeyHash: String? = null,
     val initialVaultHidden: Boolean = false,
-    val isUrgentKey: Boolean = false
+    val isUrgentKey: Boolean = false,
+    // Extended Telegram & WhatsApp messaging fields
+    val topicTag: String? = null,
+    val isSilent: Boolean = false,
+    val scheduledAtMillis: Long? = null,
+    val messageEffect: String? = null,
+    val isViewOnce: Boolean = false,
+    val isLiveLocation: Boolean = false,
+    val voiceTranscript: String? = null
 )
 
 interface ChatDataSource {
@@ -131,6 +139,7 @@ interface ChatDataSource {
     suspend fun toggleVaultHidden(chatId: String, message: ChatMessage, hide: Boolean): Result<Unit>
     suspend fun chooseMessageEnding(chatId: String, message: ChatMessage, optionIndex: Int): Result<Unit>
     suspend fun advanceMessageSequence(chatId: String, message: ChatMessage): Result<Unit>
+    suspend fun markViewOnceViewed(chatId: String, message: ChatMessage): Result<Unit>
     suspend fun deleteMessageForEveryone(chatId: String, message: ChatMessage): Result<Unit>
 
     suspend fun postStatus(
@@ -197,7 +206,13 @@ interface ChatDataSource {
         targetSection: String,
         author: UserProfile
     ): Result<SocialPost>
+    suspend fun editSocialPost(
+        post: SocialPost,
+        newCaption: String,
+        newCategory: String = post.categoryTag
+    ): Result<Unit>
     suspend fun deleteSocialPost(postId: String): Result<Unit>
+    suspend fun clearLocalCaches(): Result<Long>
 
     suspend fun createSocialStory(
         author: UserProfile,

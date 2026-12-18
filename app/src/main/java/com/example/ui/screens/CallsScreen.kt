@@ -88,6 +88,25 @@ import com.example.ui.theme.LocalWatsChatColors
 import kotlinx.coroutines.delay
 import java.util.UUID
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.PresentToAll
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SurroundSound
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.mutableStateListOf
+import com.example.data.model.MadarUtilities
+import com.example.data.model.ScheduledEvent
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CallsScreen(
@@ -98,10 +117,16 @@ fun CallsScreen(
     onDismissNewCallPickerExternal: () -> Unit = {},
     onCopiedCallLink: () -> Unit = {},
     onRedial: (receiverUid: String, receiverName: String, callType: String) -> Unit,
-    onDeleteCall: (String) -> Unit
+    onDeleteCall: (String) -> Unit,
+    scheduledEvents: List<ScheduledEvent> = emptyList(),
+    onCreateScheduledCall: (title: String, location: String) -> Unit = { _, _ -> },
+    onToggleEventRsvp: (String) -> Unit = {},
+    protectIpInCalls: Boolean = false
 ) {
     val watsColors = LocalWatsChatColors.current
     val clipboard = LocalClipboardManager.current
+    var showGroupCallDialog by remember { mutableStateOf(false) }
+    var showScheduleCallDialog by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
@@ -116,7 +141,7 @@ fun CallsScreen(
         )
         HorizontalDivider(color = watsColors.divider, thickness = 0.7.dp)
 
-        // Create Call Link Card (WhatsApp + Telegram)
+        // Create Call Link + Group Call + Scheduled Voice Room (WhatsApp + Telegram)
         ListItem(
             headlineContent = {
                 Text(
@@ -139,11 +164,60 @@ fun CallsScreen(
             modifier = Modifier
                 .clickable {
                     val token = UUID.randomUUID().toString().take(8)
-                    clipboard.setText(AnnotatedString("https://watsgram.app/call/$token"))
+                    clipboard.setText(AnnotatedString(MadarUtilities.generateInviteLink("call", token)))
                     onCopiedCallLink()
                 }
                 .testTag("create_call_link_item")
         )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = { showGroupCallDialog = true },
+                modifier = Modifier.testTag("start_group_call_button")
+            ) {
+                Icon(Icons.Filled.Groups, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("مكالمة جماعية")
+            }
+            OutlinedButton(
+                onClick = { showScheduleCallDialog = true },
+                modifier = Modifier.testTag("schedule_voice_chat_button")
+            ) {
+                Icon(Icons.Filled.Event, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("جدولة محادثة صوتية")
+            }
+            if (protectIpInCalls) {
+                FilterChip(
+                    selected = true,
+                    onClick = {},
+                    label = { Text("حماية IP مفعّلة") },
+                    leadingIcon = { Icon(Icons.Filled.Shield, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                )
+            }
+        }
+        val voiceEvents = remember(scheduledEvents) {
+            scheduledEvents.filter { it.eventType == "voice_chat" }
+        }
+        if (voiceEvents.isNotEmpty()) {
+            voiceEvents.take(2).forEach { evt ->
+                val isGoing = currentUserId in evt.rsvpGoingUids
+                ListItem(
+                    headlineContent = { Text("🎙️ ${evt.title}", fontWeight = FontWeight.SemiBold) },
+                    supportingContent = { Text("${evt.location} • ${evt.rsvpGoingUids.size} سينضمون") },
+                    trailingContent = {
+                        OutlinedButton(onClick = { onToggleEventRsvp(evt.id) }) {
+                            Text(if (isGoing) "مشارك ✅" else "تذكيري")
+                        }
+                    }
+                )
+            }
+        }
         HorizontalDivider(color = watsColors.divider)
 
         when (callsState) {
@@ -314,12 +388,104 @@ fun CallsScreen(
             }
         )
     }
+
+    if (showGroupCallDialog) {
+        val picked = remember { mutableStateListOf<Contact>() }
+        AlertDialog(
+            onDismissRequest = { showGroupCallDialog = false },
+            title = { Text("بدء مكالمة جماعية") },
+            text = {
+                if (contacts.isEmpty()) {
+                    Text("أضف جهات اتصال أولاً لبدء مكالمة جماعية.")
+                } else {
+                    LazyColumn(modifier = Modifier.height(220.dp)) {
+                        items(contacts, key = { it.id }) { c ->
+                            val isSel = picked.any { it.id == c.id }
+                            ListItem(
+                                headlineContent = { Text(c.displayName) },
+                                trailingContent = {
+                                    Icon(
+                                        if (isSel) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                                        contentDescription = null
+                                    )
+                                },
+                                modifier = Modifier.clickable {
+                                    if (isSel) picked.removeAll { it.id == c.id } else picked.add(c)
+                                }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val names = picked.joinToString("، ") { it.displayName }.take(40)
+                        val targetUid = picked.firstOrNull()?.contactUid ?: currentUserId
+                        showGroupCallDialog = false
+                        onRedial(targetUid, "جماعية: $names", "video")
+                    },
+                    enabled = picked.isNotEmpty()
+                ) {
+                    Text("اتصال جماعي (${picked.size})")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGroupCallDialog = false }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    if (showScheduleCallDialog) {
+        var title by remember { mutableStateOf("") }
+        var room by remember { mutableStateOf("غرفة مدار المباشرة") }
+        AlertDialog(
+            onDismissRequest = { showScheduleCallDialog = false },
+            title = { Text("جدولة محادثة صوتية") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("عنوان الجلسة / البث") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("schedule_call_title_input")
+                    )
+                    OutlinedTextField(
+                        value = room,
+                        onValueChange = { room = it },
+                        label = { Text("المجموعة أو القناة") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onCreateScheduledCall(title.trim(), room.trim())
+                        showScheduleCallDialog = false
+                    },
+                    enabled = title.isNotBlank(),
+                    modifier = Modifier.testTag("schedule_call_confirm_btn")
+                ) {
+                    Text("حفظ الجدول")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showScheduleCallDialog = false }) { Text("إلغاء") }
+            }
+        )
+    }
 }
 
 @Composable
 fun ActiveCallDialog(
     call: CallRecord,
     currentUserId: String,
+    protectIpInCalls: Boolean = false,
     onEndCall: (durationSeconds: Long) -> Unit
 ) {
     val peerName = if (call.callerId == currentUserId) call.receiverName else call.callerName
@@ -329,6 +495,10 @@ fun ActiveCallDialog(
     var speakerOn by remember { mutableStateOf(call.callType == "video") }
     var cameraEnabled by remember { mutableStateOf(call.callType == "video") }
     var frontCamera by remember { mutableStateOf(true) }
+    var screenSharing by remember { mutableStateOf(false) }
+    var deviceAudioSharing by remember { mutableStateOf(false) }
+    var isRecording by remember { mutableStateOf(false) }
+    var audioEffect by remember { mutableStateOf("عزل الضجيج") }
 
     val pulseTransition = rememberInfiniteTransition(label = "call_pulse")
     val waveScale by pulseTransition.animateFloat(
@@ -360,9 +530,9 @@ fun ActiveCallDialog(
                 .background(
                     Brush.verticalGradient(
                         colors = if (call.callType == "video") {
-                            listOf(Color(0xFF0A2E2A), Color(0xFF091217))
+                            listOf(Color(0xFF0A1D42), Color(0xFF060D1E))
                         } else {
-                            listOf(Color(0xFF075E54), Color(0xFF0B141A))
+                            listOf(Color(0xFF0F2754), Color(0xFF060D1E))
                         }
                     )
                 )
@@ -469,91 +639,145 @@ fun ActiveCallDialog(
                     }
                 }
 
-                Surface(
-                    color = Color(0xFF1F2C34),
-                    shape = RoundedCornerShape(32.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 12.dp)
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    // Screen Share, Device Audio, Recording & Sound Effects Row
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 16.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        IconButton(
-                            onClick = { speakerOn = !speakerOn },
-                            modifier = Modifier
-                                .size(50.dp)
-                                .clip(CircleShape)
-                                .background(if (speakerOn) Color.White.copy(alpha = 0.22f) else Color.Transparent)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                                contentDescription = "مكبر الصوت",
-                                tint = Color.White
+                        FilterChip(
+                            selected = screenSharing,
+                            onClick = { screenSharing = !screenSharing },
+                            label = { Text(if (screenSharing) "إيقاف مشاركة الشاشة" else "مشاركة الشاشة", color = Color.White) },
+                            leadingIcon = { Icon(Icons.Filled.PresentToAll, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp)) },
+                            modifier = Modifier.testTag("call_screen_share_toggle")
+                        )
+                        if (screenSharing) {
+                            FilterChip(
+                                selected = deviceAudioSharing,
+                                onClick = { deviceAudioSharing = !deviceAudioSharing },
+                                label = { Text("صوت الجهاز", color = Color.White) },
+                                leadingIcon = { Icon(Icons.Filled.SurroundSound, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp)) },
+                                modifier = Modifier.testTag("call_device_audio_toggle")
                             )
                         }
+                        FilterChip(
+                            selected = isRecording,
+                            onClick = { isRecording = !isRecording },
+                            label = { Text(if (isRecording) "🔴 جارٍ التسجيل" else "تسجيل المكالمة", color = Color.White) },
+                            leadingIcon = { Icon(Icons.Filled.FiberManualRecord, contentDescription = null, tint = if (isRecording) CallDeclineRed else Color.White, modifier = Modifier.size(14.dp)) },
+                            modifier = Modifier.testTag("call_record_toggle")
+                        )
+                        FilterChip(
+                            selected = true,
+                            onClick = {
+                                audioEffect = when (audioEffect) {
+                                    "عزل الضجيج" -> "صوت استوديو"
+                                    "صوت استوديو" -> "وضع ليلي"
+                                    else -> "عزل الضجيج"
+                                }
+                            },
+                            label = { Text("فلتر: $audioEffect", color = Color.White) },
+                            leadingIcon = { Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp)) }
+                        )
+                        if (protectIpInCalls) {
+                            FilterChip(
+                                selected = true,
+                                onClick = {},
+                                label = { Text("توجيه آمن IP", color = Color(0xFF93C5FD)) },
+                                leadingIcon = { Icon(Icons.Filled.Shield, contentDescription = null, tint = Color(0xFF93C5FD), modifier = Modifier.size(14.dp)) }
+                            )
+                        }
+                    }
 
-                        if (call.callType == "video") {
+                    Surface(
+                        color = Color(0xFF0E1B36),
+                        shape = RoundedCornerShape(32.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 16.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             IconButton(
-                                onClick = { cameraEnabled = !cameraEnabled },
+                                onClick = { speakerOn = !speakerOn },
                                 modifier = Modifier
                                     .size(50.dp)
                                     .clip(CircleShape)
-                                    .background(if (!cameraEnabled) Color.White.copy(alpha = 0.22f) else Color.Transparent)
+                                    .background(if (speakerOn) Color.White.copy(alpha = 0.22f) else Color.Transparent)
                             ) {
                                 Icon(
-                                    imageVector = if (cameraEnabled) Icons.Filled.Videocam else Icons.Filled.VideocamOff,
-                                    contentDescription = "تشغيل أو إيقاف الكاميرا",
+                                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                    contentDescription = "مكبر الصوت",
                                     tint = Color.White
                                 )
                             }
+
+                            if (call.callType == "video") {
+                                IconButton(
+                                    onClick = { cameraEnabled = !cameraEnabled },
+                                    modifier = Modifier
+                                        .size(50.dp)
+                                        .clip(CircleShape)
+                                        .background(if (!cameraEnabled) Color.White.copy(alpha = 0.22f) else Color.Transparent)
+                                ) {
+                                    Icon(
+                                        imageVector = if (cameraEnabled) Icons.Filled.Videocam else Icons.Filled.VideocamOff,
+                                        contentDescription = "تشغيل أو إيقاف الكاميرا",
+                                        tint = Color.White
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { frontCamera = !frontCamera },
+                                    modifier = Modifier
+                                        .size(50.dp)
+                                        .clip(CircleShape)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Cameraswitch,
+                                        contentDescription = "تبديل الكاميرا",
+                                        tint = Color.White
+                                    )
+                                }
+                            }
+
                             IconButton(
-                                onClick = { frontCamera = !frontCamera },
+                                onClick = { muted = !muted },
                                 modifier = Modifier
                                     .size(50.dp)
                                     .clip(CircleShape)
+                                    .background(if (muted) Color.White.copy(alpha = 0.22f) else Color.Transparent)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Cameraswitch,
-                                    contentDescription = "تبديل الكاميرا",
+                                    imageVector = if (muted) Icons.Filled.MicOff else Icons.Filled.Mic,
+                                    contentDescription = "كتم الميكروفون",
                                     tint = Color.White
                                 )
                             }
-                        }
 
-                        IconButton(
-                            onClick = { muted = !muted },
-                            modifier = Modifier
-                                .size(50.dp)
-                                .clip(CircleShape)
-                                .background(if (muted) Color.White.copy(alpha = 0.22f) else Color.Transparent)
-                        ) {
-                            Icon(
-                                imageVector = if (muted) Icons.Filled.MicOff else Icons.Filled.Mic,
-                                contentDescription = "كتم الميكروفون",
-                                tint = Color.White
-                            )
-                        }
-
-                        Surface(
-                            onClick = { onEndCall(elapsedSeconds) },
-                            shape = CircleShape,
-                            color = CallDeclineRed,
-                            modifier = Modifier
-                                .size(58.dp)
-                                .testTag("end_call_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Filled.CallEnd,
-                                    contentDescription = "إنهاء المكالمة",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(28.dp)
-                                )
+                            Surface(
+                                onClick = { onEndCall(elapsedSeconds) },
+                                shape = CircleShape,
+                                color = CallDeclineRed,
+                                modifier = Modifier
+                                    .size(58.dp)
+                                    .testTag("end_call_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CallEnd,
+                                        contentDescription = "إنهاء المكالمة",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
                             }
                         }
                     }

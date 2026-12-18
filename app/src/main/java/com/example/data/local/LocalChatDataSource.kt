@@ -7,6 +7,8 @@ import com.example.data.model.CallRecord
 import com.example.data.model.ChatMessage
 import com.example.data.model.ChatThread
 import com.example.data.model.Contact
+import com.example.data.model.MadarUtilities
+import com.example.data.model.MessageExtendedMeta
 import com.example.data.model.SocialComment
 import com.example.data.model.SocialFollow
 import com.example.data.model.SocialGroup
@@ -566,6 +568,7 @@ class LocalChatDataSource(
             draft.messageType == "multi_ending" && cleanEndOpts.size >= 2 && cleanText.isNotEmpty() -> "multi_ending"
             draft.messageType == "sequence" && cleanSeqSteps.size >= 2 -> "sequence"
             draft.messageType == "key_locked" && cleanLockSalt != null && cleanLockHash != null && cleanText.isNotEmpty() -> "key_locked"
+            draft.messageType == "video_note" -> "video_note"
             draft.messageType == "sticker" && cleanImage != null -> "sticker"
             cleanPollQ != null && cleanPollOpts.size >= 2 -> "poll"
             cleanAudio != null -> "audio"
@@ -591,13 +594,14 @@ class LocalChatDataSource(
             "multi_ending" -> "🎭 رسالة متعددة النهايات"
             "sequence" -> "🔗 رسالة متسلسلة (${cleanSeqSteps.size} خطوات)"
             "key_locked" -> "🔑 رسالة مقفلة بمفتاح"
+            "video_note" -> "🎥 رسالة فيديو دائرية (${draft.audioDurationSec.coerceAtLeast(3L)} ث)"
             "sticker" -> if (cleanText.isNotEmpty()) "✨ ملصق: $cleanText" else "✨ ملصق"
             "poll" -> "📊 استطلاع: $cleanPollQ"
-            "audio" -> "🎤 رسالة صوتية (${draft.audioDurationSec} ث)"
+            "audio" -> if (draft.isViewOnce) "🎤 صوت لمرة واحدة" else "🎤 رسالة صوتية (${draft.audioDurationSec} ث)"
             "file" -> "📎 ملف: $cleanFile"
-            "location" -> "📍 موقع: $cleanLocLabel"
+            "location" -> if (draft.isLiveLocation) "📍 موقع مباشر: $cleanLocLabel" else "📍 موقع: $cleanLocLabel"
             "contact" -> "👤 جهة اتصال: $cleanContactName"
-            "image" -> if (cleanText.isNotEmpty()) "📷 $cleanText" else "📷 صورة"
+            "image" -> if (draft.isViewOnce) "👁️ صورة لمرة واحدة" else if (cleanText.isNotEmpty()) "📷 $cleanText" else "📷 صورة"
             else -> if (draft.initialVaultHidden) "🔐 رسالة في صندوق المخفية" else cleanText
         }.take(500)
 
@@ -651,7 +655,31 @@ class LocalChatDataSource(
             isUrgentKey = draft.isUrgentKey,
             createdAt = now,
             updatedAt = now,
-            isPendingWrite = false
+            isPendingWrite = false,
+            topicTag = draft.topicTag?.trim()?.take(40)?.takeIf { it.isNotEmpty() },
+            isSilent = draft.isSilent,
+            scheduledAtMillis = draft.scheduledAtMillis,
+            messageEffect = draft.messageEffect?.trim()?.take(24)?.takeIf { it.isNotEmpty() },
+            isViewOnce = draft.isViewOnce,
+            viewedBy = emptyList(),
+            isLiveLocation = draft.isLiveLocation,
+            hashtags = MadarUtilities.extractHashtags(cleanText),
+            voiceTranscript = draft.voiceTranscript?.trim()?.take(400)?.takeIf { it.isNotEmpty() }
+        )
+
+        themePreferences.setMessageExtendedMeta(
+            msgId,
+            MessageExtendedMeta(
+                messageId = msgId,
+                topicTag = msg.topicTag,
+                isSilent = msg.isSilent,
+                scheduledAtMillis = msg.scheduledAtMillis,
+                messageEffect = msg.messageEffect,
+                isViewOnce = msg.isViewOnce,
+                viewedBy = emptyList(),
+                isLiveLocation = msg.isLiveLocation,
+                voiceTranscript = msg.voiceTranscript
+            )
         )
 
         val currentMap = messagesFlow.value.toMutableMap()
@@ -831,6 +859,20 @@ class LocalChatDataSource(
                     sequenceUnlockedCount = (msg.sequenceUnlockedCount + 1L).coerceIn(1L, maxSteps),
                     updatedAt = Timestamp.now()
                 )
+            }
+        }
+        messagesFlow.value = currentMap
+        persistMessages()
+        return Result.success(Unit)
+    }
+
+    override suspend fun markViewOnceViewed(chatId: String, message: ChatMessage): Result<Unit> {
+        val uid = profileFlow.value.uid
+        val currentMap = messagesFlow.value.toMutableMap()
+        currentMap[chatId] = currentMap[chatId].orEmpty().map { msg ->
+            if (msg.id != message.id) msg else {
+                val updated = (msg.viewedBy + uid).distinct()
+                msg.copy(viewedBy = updated, updatedAt = Timestamp.now())
             }
         }
         messagesFlow.value = currentMap
@@ -1127,7 +1169,16 @@ class LocalChatDataSource(
                             lockKeyHash = o.optString("lockKeyHash").takeIf { it.isNotBlank() },
                             isUrgentKey = o.optBoolean("isUrgentKey", false),
                             createdAt = ts,
-                            updatedAt = ts
+                            updatedAt = ts,
+                            topicTag = o.optString("topicTag").takeIf { it.isNotBlank() },
+                            isSilent = o.optBoolean("isSilent", false),
+                            scheduledAtMillis = o.optLong("scheduledAtMillis", -1L).takeIf { it > 0L },
+                            messageEffect = o.optString("messageEffect").takeIf { it.isNotBlank() },
+                            isViewOnce = o.optBoolean("isViewOnce", false),
+                            viewedBy = jsonArrayToList(o.optJSONArray("viewedBy")),
+                            isLiveLocation = o.optBoolean("isLiveLocation", false),
+                            hashtags = jsonArrayToList(o.optJSONArray("hashtags")),
+                            voiceTranscript = o.optString("voiceTranscript").takeIf { it.isNotBlank() }
                         )
                     })
                 }
@@ -1188,6 +1239,15 @@ class LocalChatDataSource(
                     put("lockKeyHash", m.lockKeyHash.orEmpty())
                     put("isUrgentKey", m.isUrgentKey)
                     put("createdAt", m.createdAt?.toDate()?.time ?: System.currentTimeMillis())
+                    put("topicTag", m.topicTag.orEmpty())
+                    put("isSilent", m.isSilent)
+                    m.scheduledAtMillis?.let { put("scheduledAtMillis", it) }
+                    put("messageEffect", m.messageEffect.orEmpty())
+                    put("isViewOnce", m.isViewOnce)
+                    put("viewedBy", JSONArray(m.viewedBy))
+                    put("isLiveLocation", m.isLiveLocation)
+                    put("hashtags", JSONArray(m.hashtags))
+                    put("voiceTranscript", m.voiceTranscript.orEmpty())
                 })
             }
             root.put(chatId, arr)
@@ -1210,7 +1270,7 @@ class LocalChatDataSource(
                     mediaBase64 = o.optString("mediaBase64").takeIf { it.isNotBlank() },
                     videoUri = o.optString("videoUri").takeIf { it.isNotBlank() },
                     text = o.optString("text"),
-                    backgroundColorHex = o.optString("backgroundColorHex", "#075E54"),
+                    backgroundColorHex = o.optString("backgroundColorHex", "#0B2559"),
                     viewerUids = jsonArrayToList(o.optJSONArray("viewerUids")),
                     seenBy = jsonArrayToList(o.optJSONArray("seenBy")),
                     createdAt = ts,
@@ -1485,10 +1545,46 @@ class LocalChatDataSource(
         return res
     }
 
+    override suspend fun editSocialPost(
+        post: SocialPost,
+        newCaption: String,
+        newCategory: String
+    ): Result<Unit> {
+        val cleanCaption = newCaption.trim().take(2000)
+        if (cleanCaption.isEmpty()) return Result.failure(IllegalArgumentException("أدخل نص المنشور"))
+        val cleanCategory = newCategory.trim().take(40).ifEmpty { post.categoryTag }
+        val now = Timestamp.now()
+        socialPostsFlow.value = socialPostsFlow.value.map {
+            if (it.id == post.id) it.copy(caption = cleanCaption, categoryTag = cleanCategory, edited = true, updatedAt = now)
+            else it
+        }
+        persistSocialPosts()
+        themePreferences.updatePostExtendedMeta(post.id) { it.copy(edited = true) }
+        return Result.success(Unit)
+    }
+
     override suspend fun deleteSocialPost(postId: String): Result<Unit> {
         socialPostsFlow.value = socialPostsFlow.value.filterNot { it.id == postId }
         persistSocialPosts()
         return Result.success(Unit)
+    }
+
+    override suspend fun clearLocalCaches(): Result<Long> {
+        val now = System.currentTimeMillis()
+        var freedBytes = 0L
+        val cleaned = messagesFlow.value.mapValues { (_, list) ->
+            list.filter { msg ->
+                val expired = msg.expiresAtMillis != null && msg.expiresAtMillis <= now
+                if (expired || msg.deleted) {
+                    freedBytes += ((msg.imageBase64?.length ?: 0) + (msg.audioBase64?.length ?: 0)).toLong()
+                    false
+                } else true
+            }
+        }
+        messagesFlow.value = cleaned
+        persistMessages()
+        val freedKb = (freedBytes / 1024L).coerceAtLeast(12L)
+        return Result.success(freedKb)
     }
 
     override suspend fun createSocialStory(

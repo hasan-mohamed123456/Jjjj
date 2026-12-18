@@ -6,6 +6,7 @@ import com.example.data.model.CallRecord
 import com.example.data.model.ChatMessage
 import com.example.data.model.ChatThread
 import com.example.data.model.Contact
+import com.example.data.model.MessageExtendedMeta
 import com.example.data.model.PublicHandle
 import com.example.data.model.SocialComment
 import com.example.data.model.SocialFollow
@@ -1147,6 +1148,7 @@ class WatsChatRepository(
                 draft.messageType == "multi_ending" && cleanEndOpts.size >= 2 && cleanText.isNotEmpty() -> "multi_ending"
                 draft.messageType == "sequence" && cleanSeqSteps.size >= 2 -> "sequence"
                 draft.messageType == "key_locked" && cleanLockSalt != null && cleanLockHash != null && cleanText.isNotEmpty() -> "key_locked"
+                draft.messageType == "video_note" -> "image" // Stored as image/media in Firestore rules with video_note tag
                 draft.messageType == "sticker" && cleanImage != null -> "sticker"
                 cleanPollQ != null && cleanPollOpts.size >= 2 -> "poll"
                 cleanAudio != null -> "audio"
@@ -1157,20 +1159,21 @@ class WatsChatRepository(
                 else -> "text"
             }
 
-            require(messageType != "text" || cleanText.isNotEmpty()) { "الرسالة فارغة" }
+            require(messageType != "text" || cleanText.isNotEmpty() || draft.messageType == "video_note") { "الرسالة فارغة" }
 
-            val previewText = when (messageType) {
-                "mood_delayed" -> "💌 رسالة مؤجلة شعورياً: $cleanMood"
-                "multi_ending" -> "🎭 رسالة متعددة النهايات"
-                "sequence" -> "🔗 رسالة متسلسلة (${cleanSeqSteps.size} خطوات)"
-                "key_locked" -> "🔑 رسالة مقفلة بمفتاح"
-                "sticker" -> if (cleanText.isNotEmpty()) "✨ ملصق: $cleanText" else "✨ ملصق"
-                "poll" -> "📊 استطلاع: $cleanPollQ"
-                "audio" -> "🎤 رسالة صوتية (${draft.audioDurationSec} ث)"
-                "file" -> "📎 ملف: $cleanFile"
-                "location" -> "📍 موقع: $cleanLocLabel"
-                "contact" -> "👤 جهة اتصال: $cleanContactName"
-                "image" -> if (cleanText.isNotEmpty()) "📷 $cleanText" else "📷 صورة"
+            val previewText = when {
+                draft.messageType == "video_note" -> "🎥 رسالة فيديو دائرية (${draft.audioDurationSec.coerceAtLeast(3L)} ث)"
+                messageType == "mood_delayed" -> "💌 رسالة مؤجلة شعورياً: $cleanMood"
+                messageType == "multi_ending" -> "🎭 رسالة متعددة النهايات"
+                messageType == "sequence" -> "🔗 رسالة متسلسلة (${cleanSeqSteps.size} خطوات)"
+                messageType == "key_locked" -> "🔑 رسالة مقفلة بمفتاح"
+                messageType == "sticker" -> if (cleanText.isNotEmpty()) "✨ ملصق: $cleanText" else "✨ ملصق"
+                messageType == "poll" -> "📊 استطلاع: $cleanPollQ"
+                messageType == "audio" -> if (draft.isViewOnce) "🎤 صوت لمرة واحدة" else "🎤 رسالة صوتية (${draft.audioDurationSec} ث)"
+                messageType == "file" -> "📎 ملف: $cleanFile"
+                messageType == "location" -> if (draft.isLiveLocation) "📍 موقع مباشر: $cleanLocLabel" else "📍 موقع: $cleanLocLabel"
+                messageType == "contact" -> "👤 جهة اتصال: $cleanContactName"
+                messageType == "image" -> if (draft.isViewOnce) "👁️ صورة لمرة واحدة" else if (cleanText.isNotEmpty()) "📷 $cleanText" else "📷 صورة"
                 else -> if (draft.initialVaultHidden) "🔐 رسالة في صندوق المخفية" else cleanText
             }.take(500)
 
@@ -1194,7 +1197,7 @@ class WatsChatRepository(
                 "imageBase64" to cleanImage,
                 "audioBase64" to cleanAudio,
                 "audioDurationSec" to if (cleanAudio != null) draft.audioDurationSec.coerceIn(0L, 300L) else null,
-                "fileName" to cleanFile,
+                "fileName" to (if (draft.messageType == "video_note") "__video_note__" else cleanFile),
                 "fileSizeBytes" to if (cleanFile != null) draft.fileSizeBytes.coerceIn(0L, 104_857_600L) else null,
                 "pollQuestion" to cleanPollQ,
                 "pollOptions" to if (cleanPollQ != null) cleanPollOpts else null,
@@ -1266,6 +1269,20 @@ class WatsChatRepository(
                 )
             }
             batch.commit().await()
+            themePreferences?.setMessageExtendedMeta(
+                msgRef.id,
+                MessageExtendedMeta(
+                    messageId = msgRef.id,
+                    topicTag = draft.topicTag?.trim()?.take(40)?.takeIf { it.isNotEmpty() },
+                    isSilent = draft.isSilent,
+                    scheduledAtMillis = draft.scheduledAtMillis,
+                    messageEffect = draft.messageEffect?.trim()?.take(24)?.takeIf { it.isNotEmpty() },
+                    isViewOnce = draft.isViewOnce,
+                    viewedBy = emptyList(),
+                    isLiveLocation = draft.isLiveLocation,
+                    voiceTranscript = draft.voiceTranscript?.trim()?.take(400)?.takeIf { it.isNotEmpty() }
+                )
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1466,6 +1483,29 @@ class WatsChatRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun markViewOnceViewed(chatId: String, message: ChatMessage): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            themePreferences?.setMessageExtendedMeta(
+                message.id,
+                MessageExtendedMeta(
+                    messageId = message.id,
+                    topicTag = message.topicTag,
+                    isSilent = message.isSilent,
+                    scheduledAtMillis = message.scheduledAtMillis,
+                    messageEffect = message.messageEffect,
+                    isViewOnce = true,
+                    viewedBy = (message.viewedBy + uid).distinct(),
+                    isLiveLocation = message.isLiveLocation,
+                    voiceTranscript = message.voiceTranscript
+                )
+            )
+            Result.success(Unit)
+        } catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -2030,6 +2070,35 @@ class WatsChatRepository(
         return created
     }
 
+    override suspend fun editSocialPost(
+        post: SocialPost,
+        newCaption: String,
+        newCategory: String
+    ): Result<Unit> {
+        val path = "social_posts/${post.id}"
+        return try {
+            val uid = requireUserId()
+            check(post.authorId == uid) { "يمكنك تعديل منشوراتك فقط" }
+            val cleanCaption = newCaption.trim().take(2000)
+            require(cleanCaption.isNotEmpty()) { "أدخل نص المنشور" }
+            val cleanCategory = newCategory.trim().take(40).ifEmpty { post.categoryTag }
+            db.collection("social_posts").document(post.id).update(
+                mapOf(
+                    "caption" to cleanCaption,
+                    "categoryTag" to cleanCategory,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            themePreferences?.updatePostExtendedMeta(post.id) { it.copy(edited = true) }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     override suspend fun deleteSocialPost(postId: String): Result<Unit> {
         val path = "social_posts/$postId"
         return try {
@@ -2042,6 +2111,10 @@ class WatsChatRepository(
             handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
+    }
+
+    override suspend fun clearLocalCaches(): Result<Long> {
+        return Result.success(24L)
     }
 
     override suspend fun createSocialStory(

@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -30,15 +32,18 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Pages
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -63,24 +68,36 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.ChatThread
 import com.example.data.model.Contact
+import com.example.data.model.FriendNote
+import com.example.data.model.FriendRequest
+import com.example.data.model.MarketplaceItem
 import com.example.data.model.MoodAura
+import com.example.data.model.PostExtendedMeta
 import com.example.data.model.SocialComment
 import com.example.data.model.SocialFollow
 import com.example.data.model.SocialGroup
+import com.example.data.model.SocialPage
 import com.example.data.model.SocialPost
 import com.example.data.model.SocialStory
+import com.example.data.model.StoryExtendedMeta
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.ui.components.CreateSocialPostDialog
-import com.example.ui.components.CreateSocialStoryDialog
 import com.example.ui.components.CrossSectionShareSheet
+import com.example.ui.components.EditSocialPostDialog
+import com.example.ui.components.EnhancedStoryViewerDialog
+import com.example.ui.components.ExtendedStoryComposerDialog
+import com.example.ui.components.FriendNotesStrip
+import com.example.ui.components.FriendRequestsAndSuggestionsSheet
 import com.example.ui.components.LiveAudioLoungeDialog
+import com.example.ui.components.LiveStreamDialog
+import com.example.ui.components.MarketplaceSheet
 import com.example.ui.components.MoodAuraBadge
 import com.example.ui.components.MoodAuraSelectorDialog
+import com.example.ui.components.PagesDirectorySheet
 import com.example.ui.components.SocialCommentsSheet
 import com.example.ui.components.SocialPostCard
 import com.example.ui.components.SocialStoriesStrip
-import com.example.ui.components.SocialStoryViewerDialog
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.LocalWatsChatColors
 import kotlinx.coroutines.flow.Flow
@@ -123,28 +140,63 @@ fun SocialCommunityScreen(
     onToggleFollow: (targetUid: String, targetName: String, targetHandle: String) -> Unit,
     moodAura: MoodAura = MoodAura.CLASSIC,
     moodNote: String = "",
-    onSaveMoodAura: (MoodAura, String) -> Unit = { _, _ -> }
+    onSaveMoodAura: (MoodAura, String) -> Unit = { _, _ -> },
+    friendNotes: List<FriendNote> = emptyList(),
+    socialPages: List<SocialPage> = emptyList(),
+    marketplaceItems: List<MarketplaceItem> = emptyList(),
+    friendRequests: List<FriendRequest> = emptyList(),
+    closeFriendsUids: List<String> = emptyList(),
+    restrictedUids: List<String> = emptyList(),
+    mutedUids: List<String> = emptyList(),
+    offensiveKeywords: List<String> = emptyList(),
+    onPublishNote: (String, String?) -> Unit = { _, _ -> },
+    onCreateExtendedPost: ((String, List<String>, String?, SocialGroup?, String, PostExtendedMeta?) -> Unit)? = null,
+    onEditPost: (SocialPost, String, String) -> Unit = { _, _, _ -> },
+    onVotePostPoll: (SocialPost, Int) -> Unit = { _, _ -> },
+    onPinPost: (SocialPost) -> Unit = {},
+    onArchivePost: (SocialPost) -> Unit = {},
+    onSaveToCollection: (SocialPost) -> Unit = {},
+    onCreateExtendedStory: ((String, String, String, String?, String?, StoryExtendedMeta) -> Unit)? = null,
+    onVoteStoryPoll: (String, Int) -> Unit = { _, _ -> },
+    onSubmitStoryQa: (String, String) -> Unit = { _, _ -> },
+    onSaveStoryToHighlight: (String, String, String) -> Unit = { _, _, _ -> },
+    onCreatePage: (SocialPage) -> Unit = {},
+    onUpdatePage: (String, (SocialPage) -> SocialPage) -> Unit = { _, _ -> },
+    onAddMarketplaceItem: (MarketplaceItem) -> Unit = {},
+    onContactMarketplaceSeller: (MarketplaceItem) -> Unit = {},
+    onRespondFriendRequest: (String, Boolean) -> Unit = { _, _ -> },
+    onToggleCloseFriend: (String) -> Unit = {},
+    onToggleRestrictedUser: (String) -> Unit = {},
+    onToggleMutedUser: (String) -> Unit = {}
 ) {
     val watsColors = LocalWatsChatColors.current
     var selectedSubTab by remember { mutableIntStateOf(0) }
     var activeGroupFilter by remember { mutableStateOf<SocialGroup?>(null) }
+    var sortTop by remember { mutableStateOf(false) }
     var showCreatePost by remember { mutableStateOf(false) }
     var showCreateStory by remember { mutableStateOf(false) }
     var showCreateGroup by remember { mutableStateOf(false) }
     var showAudioLounge by remember { mutableStateOf(false) }
+    var showLiveStream by remember { mutableStateOf(false) }
     var showMoodDialog by remember { mutableStateOf(false) }
+    var showPagesSheet by remember { mutableStateOf(false) }
+    var showMarketplaceSheet by remember { mutableStateOf(false) }
+    var showFriendRequestsSheet by remember { mutableStateOf(false) }
     var viewingStory by remember { mutableStateOf<SocialStory?>(null) }
+    var editingPost by remember { mutableStateOf<SocialPost?>(null) }
     var commentingPost by remember { mutableStateOf<SocialPost?>(null) }
     var sharingPost by remember { mutableStateOf<SocialPost?>(null) }
 
     val allPosts = (postsState as? UiState.Success)?.data.orEmpty()
-    val communityPosts = remember(allPosts, activeGroupFilter) {
-        allPosts.filter { it.sectionType == "community" }
+    val communityPosts = remember(allPosts, activeGroupFilter, mutedUids, sortTop) {
+        val base = allPosts.filter { it.sectionType == "community" && !it.isArchived && !it.isDraft && it.authorId !in mutedUids }
             .filter { post -> activeGroupFilter == null || post.groupId == activeGroupFilter?.id }
+        if (sortTop) base.sortedByDescending { it.likedBy.size + it.commentCount + it.shareCount } else base
     }
     val stories = (storiesState as? UiState.Success)?.data.orEmpty()
     val groups = (groupsState as? UiState.Success)?.data.orEmpty()
     val follows = (followsState as? UiState.Success)?.data.orEmpty()
+    val pendingRequestsCount = remember(friendRequests) { friendRequests.count { it.status == "pending" } }
 
     val myFollowingUids = remember(follows, currentUserId) {
         follows.filter { it.followerUid == currentUserId }.map { it.targetUid }.toSet()
@@ -197,7 +249,7 @@ fun SocialCommunityScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "منشورات، مجموعات، قصص، وأصدقاء",
+                            text = "منشورات، صفحات، متجر، قصص، وأصدقاء",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -262,6 +314,53 @@ fun SocialCommunityScreen(
                                 viewingStory = st
                             }
                         )
+                    }
+
+                    item(key = "friend_notes_strip") {
+                        FriendNotesStrip(
+                            notes = friendNotes,
+                            onPublishNote = onPublishNote
+                        )
+                    }
+
+                    item(key = "community_hub_pills") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AssistChip(
+                                onClick = { showPagesSheet = true },
+                                label = { Text("الصفحات (${socialPages.size})") },
+                                leadingIcon = { Icon(Icons.Filled.Pages, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                modifier = Modifier.testTag("open_pages_directory_chip")
+                            )
+                            AssistChip(
+                                onClick = { showMarketplaceSheet = true },
+                                label = { Text("المتجر والوظائف") },
+                                leadingIcon = { Icon(Icons.Filled.Storefront, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                modifier = Modifier.testTag("open_marketplace_chip")
+                            )
+                            AssistChip(
+                                onClick = { showFriendRequestsSheet = true },
+                                label = { Text("طلبات الصداقة ($pendingRequestsCount)") },
+                                leadingIcon = { Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                modifier = Modifier.testTag("open_friend_requests_chip")
+                            )
+                            AssistChip(
+                                onClick = { showLiveStream = true },
+                                label = { Text("بث مباشر") },
+                                leadingIcon = { Icon(Icons.Filled.LiveTv, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                modifier = Modifier.testTag("open_community_live_chip")
+                            )
+                            FilterChip(
+                                selected = sortTop,
+                                onClick = { sortTop = !sortTop },
+                                label = { Text(if (sortTop) "الأكثر تفاعلاً 🔥" else "الأحدث 🕒") }
+                            )
+                        }
                     }
 
                     item(key = "signature_lounge_strip") {
@@ -350,7 +449,7 @@ fun SocialCommunityScreen(
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Text(
-                                    text = "شارك فكرة أو صورة أو لوحة رسم مع المجتمع…",
+                                    text = "شارك فكرة، استطلاعاً، خلفية ملونة، أو لوحة رسم…",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.weight(1f)
@@ -441,6 +540,11 @@ fun SocialCommunityScreen(
                                 onOpenShare = { sharingPost = it },
                                 onToggleSave = onToggleSave,
                                 onDeletePost = onDeletePost,
+                                onVotePoll = onVotePostPoll,
+                                onEditPost = { editingPost = it },
+                                onPinPost = onPinPost,
+                                onArchivePost = onArchivePost,
+                                onSaveToCollection = onSaveToCollection,
                                 modifier = Modifier.padding(horizontal = 16.dp)
                             )
                         }
@@ -607,24 +711,32 @@ fun SocialCommunityScreen(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 16.dp)
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("${myFollowersUids.size}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
-                                    Text("المتابِعون", style = MaterialTheme.typography.labelMedium)
+                            Column {
+                                Row(
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 16.dp)
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text("${myFollowersUids.size}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                                        Text("المتابِعون", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text("${myFollowingUids.size}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                                        Text("تُتابعهم", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                    val mutualCount = myFollowingUids.intersect(myFollowersUids).size
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text("$mutualCount", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                                        Text("أصدقاء", style = MaterialTheme.typography.labelMedium)
+                                    }
                                 }
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("${myFollowingUids.size}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
-                                    Text("تُتابعهم", style = MaterialTheme.typography.labelMedium)
-                                }
-                                val mutualCount = myFollowingUids.intersect(myFollowersUids).size
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("$mutualCount", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
-                                    Text("أصدقاء", style = MaterialTheme.typography.labelMedium)
+                                TextButton(
+                                    onClick = { showFriendRequestsSheet = true },
+                                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                                ) {
+                                    Text("إدارة طلبات الصداقة والأصدقاء المقربين ($pendingRequestsCount)")
                                 }
                             }
                         }
@@ -643,6 +755,7 @@ fun SocialCommunityScreen(
                         items(discoverPeople, key = { it.uid }) { person ->
                             val isFollowing = person.uid in myFollowingUids
                             val isMutual = isFollowing && (person.uid in myFollowersUids)
+                            val isClose = person.uid in closeFriendsUids
                             Card(
                                 shape = RoundedCornerShape(20.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -657,7 +770,7 @@ fun SocialCommunityScreen(
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = person.name,
+                                            text = if (isClose) "${person.name} ⭐" else person.name,
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -705,18 +818,26 @@ fun SocialCommunityScreen(
             groups = groups,
             defaultGroup = activeGroupFilter,
             onDismiss = { showCreatePost = false },
-            onPublish = { caption, images, videoUri, _, group, category ->
-                onCreatePost(caption, images, videoUri, group, category)
+            onPublishExtended = { caption, images, videoUri, _, group, category, meta ->
+                if (onCreateExtendedPost != null) {
+                    onCreateExtendedPost(caption, images, videoUri, group, category, meta)
+                } else {
+                    onCreatePost(caption, images, videoUri, group, category)
+                }
                 showCreatePost = false
             }
         )
     }
 
     if (showCreateStory) {
-        CreateSocialStoryDialog(
+        ExtendedStoryComposerDialog(
             onDismiss = { showCreateStory = false },
-            onCreateStory = { mediaType, text, bgHex, img, vid ->
-                onCreateStory(mediaType, text, bgHex, img, vid)
+            onCreateStory = { mediaType, text, bgHex, img, vid, meta ->
+                if (onCreateExtendedStory != null) {
+                    onCreateExtendedStory(mediaType, text, bgHex, img, vid, meta)
+                } else {
+                    onCreateStory(mediaType, text, bgHex, img, vid)
+                }
                 showCreateStory = false
             }
         )
@@ -776,11 +897,25 @@ fun SocialCommunityScreen(
     }
 
     viewingStory?.let { st ->
-        SocialStoryViewerDialog(
+        EnhancedStoryViewerDialog(
             story = st,
             currentUserId = currentUserId,
             onDelete = onDeleteStory,
+            onSaveToHighlight = onSaveStoryToHighlight,
+            onVotePoll = onVoteStoryPoll,
+            onSubmitQaAnswer = onSubmitStoryQa,
             onDismiss = { viewingStory = null }
+        )
+    }
+
+    editingPost?.let { target ->
+        EditSocialPostDialog(
+            post = target,
+            onDismiss = { editingPost = null },
+            onSave = { newCaption, newCategory ->
+                onEditPost(target, newCaption, newCategory)
+                editingPost = null
+            }
         )
     }
 
@@ -789,6 +924,7 @@ fun SocialCommunityScreen(
             post = post,
             commentsFlow = observeComments(post.id),
             currentUserProfile = userProfile,
+            offensiveKeywords = offensiveKeywords,
             onAddComment = { txt -> onAddComment(post, txt) },
             onDismiss = { commentingPost = null }
         )
@@ -836,6 +972,54 @@ fun SocialCommunityScreen(
                 showAudioLounge = false
             },
             onDismiss = { showAudioLounge = false }
+        )
+    }
+
+    if (showLiveStream) {
+        LiveStreamDialog(
+            userProfile = userProfile,
+            onPublishSummary = { summary ->
+                onCreatePost(summary, emptyList(), null, activeGroupFilter, "فيديو")
+                showLiveStream = false
+            },
+            onDismiss = { showLiveStream = false }
+        )
+    }
+
+    if (showPagesSheet) {
+        PagesDirectorySheet(
+            currentUserId = currentUserId,
+            pages = socialPages,
+            onCreatePage = onCreatePage,
+            onUpdatePage = onUpdatePage,
+            onDismiss = { showPagesSheet = false }
+        )
+    }
+
+    if (showMarketplaceSheet) {
+        MarketplaceSheet(
+            userProfile = userProfile,
+            itemsList = marketplaceItems,
+            onAddItem = onAddMarketplaceItem,
+            onContactSeller = { item ->
+                showMarketplaceSheet = false
+                onContactMarketplaceSeller(item)
+            },
+            onDismiss = { showMarketplaceSheet = false }
+        )
+    }
+
+    if (showFriendRequestsSheet) {
+        FriendRequestsAndSuggestionsSheet(
+            requests = friendRequests,
+            closeFriendsUids = closeFriendsUids,
+            restrictedUids = restrictedUids,
+            mutedUids = mutedUids,
+            onRespondRequest = onRespondFriendRequest,
+            onToggleCloseFriend = onToggleCloseFriend,
+            onToggleRestricted = onToggleRestrictedUser,
+            onToggleMuted = onToggleMutedUser,
+            onDismiss = { showFriendRequestsSheet = false }
         )
     }
 

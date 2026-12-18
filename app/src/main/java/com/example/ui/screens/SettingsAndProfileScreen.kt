@@ -31,11 +31,15 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.KeyboardReturn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AlertDialog
@@ -76,10 +80,18 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.ChatWallpaperPreset
+import com.example.data.model.ConnectedSession
+import com.example.data.model.Contact
+import com.example.data.model.PrivacySettings
+import com.example.data.model.StorageBreakdown
 import com.example.data.model.ThemeMode
 import com.example.data.model.UserProfile
 import com.example.data.network.WebSocketStatus
 import com.example.data.network.WebSocketStatusInfo
+import com.example.ui.components.BotsAndMiniAppsSheet
+import com.example.ui.components.PrivacyMatrixSheet
+import com.example.ui.components.SecurityAndSessionsSheet
+import com.example.ui.components.StorageAndBackupSheet
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.compressAvatarToBase64
 import com.example.ui.theme.LocalWatsChatColors
@@ -115,7 +127,28 @@ fun SettingsAndProfileScreen(
     onCopyHandle: (String) -> Unit,
     onLinkGoogleCloudClick: () -> Unit = {},
     onSignOutClick: () -> Unit,
-    onBack: (() -> Unit)? = null
+    onBack: (() -> Unit)? = null,
+    privacySettings: PrivacySettings = PrivacySettings(),
+    connectedSessions: List<ConnectedSession> = emptyList(),
+    offensiveKeywords: List<String> = emptyList(),
+    restrictedUids: List<String> = emptyList(),
+    mutedUids: List<String> = emptyList(),
+    contacts: List<Contact> = emptyList(),
+    storageBreakdown: StorageBreakdown = StorageBreakdown(0L, 0L, 0L, 0L, 0L, 0),
+    isPremiumMember: Boolean = false,
+    registeredAccounts: List<UserProfile> = emptyList(),
+    onUpdatePrivacySettings: ((PrivacySettings) -> PrivacySettings) -> Unit = {},
+    onAddConnectedSession: (String, String, String) -> Unit = { _, _, _ -> },
+    onTerminateSession: (String) -> Unit = {},
+    onTerminateAllOtherSessions: () -> Unit = {},
+    onUpdateOffensiveKeywords: (List<String>) -> Unit = {},
+    onToggleRestrictedUser: (String) -> Unit = {},
+    onToggleMutedUser: (String) -> Unit = {},
+    onClearLocalCaches: () -> Unit = {},
+    onExportBackupJson: suspend () -> String = { "{}" },
+    onImportBackupJson: (String) -> Unit = {},
+    onTogglePremiumMember: (Boolean) -> Unit = {},
+    onSwitchAccount: (String) -> Unit = {}
 ) {
     val watsColors = LocalWatsChatColors.current
     val clipboard = LocalClipboardManager.current
@@ -127,6 +160,10 @@ fun SettingsAndProfileScreen(
     var showWallpaperDialog by remember { mutableStateOf(false) }
     var showPinDialog by remember { mutableStateOf(false) }
     var showWebSocketDialog by remember { mutableStateOf(false) }
+    var showPrivacyMatrixSheet by remember { mutableStateOf(false) }
+    var showSecuritySessionsSheet by remember { mutableStateOf(false) }
+    var showStorageBackupSheet by remember { mutableStateOf(false) }
+    var showBotsMiniAppsSheet by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
@@ -452,6 +489,98 @@ fun SettingsAndProfileScreen(
                 )
 
                 HorizontalDivider(color = watsColors.divider)
+
+                ListItem(
+                    headlineContent = { Text("الخصوصية الشاملة وتصفية التعليقات") },
+                    supportingContent = { Text("إخفاء الرقم، الجمهور، مراجعة الإشارات، وحجب الكلمات المسيئة (${offensiveKeywords.size})") },
+                    leadingContent = {
+                        Icon(Icons.Filled.PrivacyTip, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    },
+                    modifier = Modifier
+                        .clickable { showPrivacyMatrixSheet = true }
+                        .testTag("settings_privacy_matrix_item")
+                )
+
+                ListItem(
+                    headlineContent = { Text("الأمان، التحقق بخطوتين، والأجهزة") },
+                    supportingContent = { Text("مفاتيح المرور، حماية IP للمكالمات، وإدارة الجلسات (${connectedSessions.size})") },
+                    leadingContent = {
+                        Icon(Icons.Filled.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    },
+                    modifier = Modifier
+                        .clickable { showSecuritySessionsSheet = true }
+                        .testTag("settings_security_sessions_item")
+                )
+
+                ListItem(
+                    headlineContent = { Text("التخزين، النسخ الاحتياطي، ومدار بلس") },
+                    supportingContent = { Text("المساحة: ${storageBreakdown.totalKb} KB • نسخ JSON وتعدد الحسابات") },
+                    leadingContent = {
+                        Icon(Icons.Filled.Storage, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    },
+                    modifier = Modifier
+                        .clickable { showStorageBackupSheet = true }
+                        .testTag("settings_storage_backup_item")
+                )
+
+                ListItem(
+                    headlineContent = { Text("الروبوتات والتطبيقات المصغرة (Mini Apps)") },
+                    supportingContent = { Text("4 روبوتات خدمية ذكية و5 تطبيقات مصغرة فورية") },
+                    leadingContent = {
+                        Icon(Icons.Filled.Extension, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    },
+                    modifier = Modifier
+                        .clickable { showBotsMiniAppsSheet = true }
+                        .testTag("settings_bots_miniapps_item")
+                )
+
+                HorizontalDivider(color = watsColors.divider)
+
+                ListItem(
+                    headlineContent = { Text("الخصوصية الشاملة وتصفية التعليقات") },
+                    supportingContent = { Text("إخفاء الرقم، الجمهور، مراجعة الإشارات، وحجب الكلمات المسيئة (${offensiveKeywords.size})") },
+                    leadingContent = {
+                        Icon(Icons.Filled.PrivacyTip, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    },
+                    modifier = Modifier
+                        .clickable { showPrivacyMatrixSheet = true }
+                        .testTag("settings_privacy_matrix_item")
+                )
+
+                ListItem(
+                    headlineContent = { Text("الأمان، التحقق بخطوتين، والأجهزة") },
+                    supportingContent = { Text("مفاتيح المرور، حماية IP للمكالمات، وإدارة الجلسات (${connectedSessions.size})") },
+                    leadingContent = {
+                        Icon(Icons.Filled.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    },
+                    modifier = Modifier
+                        .clickable { showSecuritySessionsSheet = true }
+                        .testTag("settings_security_sessions_item")
+                )
+
+                ListItem(
+                    headlineContent = { Text("التخزين، النسخ الاحتياطي، ومدار بلس") },
+                    supportingContent = { Text("المساحة: ${storageBreakdown.totalKb} KB • نسخ JSON وتعدد الحسابات") },
+                    leadingContent = {
+                        Icon(Icons.Filled.Storage, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    },
+                    modifier = Modifier
+                        .clickable { showStorageBackupSheet = true }
+                        .testTag("settings_storage_backup_item")
+                )
+
+                ListItem(
+                    headlineContent = { Text("الروبوتات والتطبيقات المصغرة (Mini Apps)") },
+                    supportingContent = { Text("4 روبوتات خدمية ذكية و5 تطبيقات مصغرة فورية") },
+                    leadingContent = {
+                        Icon(Icons.Filled.Extension, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    },
+                    modifier = Modifier
+                        .clickable { showBotsMiniAppsSheet = true }
+                        .testTag("settings_bots_miniapps_item")
+                )
+
+                HorizontalDivider(color = watsColors.divider)
                 Spacer(modifier = Modifier.height(20.dp))
 
                 OutlinedButton(
@@ -763,6 +892,52 @@ fun SettingsAndProfileScreen(
                 }
             }
         )
+    }
+
+    if (showPrivacyMatrixSheet) {
+        PrivacyMatrixSheet(
+            privacySettings = privacySettings,
+            offensiveKeywords = offensiveKeywords,
+            restrictedUids = restrictedUids,
+            mutedUids = mutedUids,
+            contacts = contacts,
+            onUpdatePrivacy = onUpdatePrivacySettings,
+            onUpdateKeywords = onUpdateOffensiveKeywords,
+            onToggleRestricted = onToggleRestrictedUser,
+            onToggleMuted = onToggleMutedUser,
+            onDismiss = { showPrivacyMatrixSheet = false }
+        )
+    }
+
+    if (showSecuritySessionsSheet) {
+        SecurityAndSessionsSheet(
+            privacySettings = privacySettings,
+            connectedSessions = connectedSessions,
+            onUpdatePrivacy = onUpdatePrivacySettings,
+            onAddSession = onAddConnectedSession,
+            onTerminateSession = onTerminateSession,
+            onTerminateAllOtherSessions = onTerminateAllOtherSessions,
+            onDismiss = { showSecuritySessionsSheet = false }
+        )
+    }
+
+    if (showStorageBackupSheet) {
+        StorageAndBackupSheet(
+            storageBreakdown = storageBreakdown,
+            isPremiumMember = isPremiumMember,
+            registeredAccounts = registeredAccounts,
+            currentUserId = userProfile?.uid.orEmpty(),
+            onClearCaches = onClearLocalCaches,
+            onExportBackupJson = onExportBackupJson,
+            onImportBackupJson = onImportBackupJson,
+            onTogglePremium = onTogglePremiumMember,
+            onSwitchAccount = onSwitchAccount,
+            onDismiss = { showStorageBackupSheet = false }
+        )
+    }
+
+    if (showBotsMiniAppsSheet) {
+        BotsAndMiniAppsSheet(onDismiss = { showBotsMiniAppsSheet = false })
     }
 }
 

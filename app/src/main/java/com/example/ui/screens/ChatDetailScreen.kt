@@ -171,6 +171,17 @@ import com.example.ui.viewmodel.ChatDetailViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+import androidx.compose.material.icons.filled.FormatBold
+import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.FilterChip
+import com.example.data.model.ChatManagementMeta
+import com.example.data.model.ScheduledEvent
+import com.example.ui.components.FormattingAndSendOptionsBar
+import com.example.ui.components.GroupAndChannelManagementSheet
+import com.example.ui.components.InlineBotCommandDialog
+import com.example.ui.components.VideoNoteComposerDialog
+
 private val QuickReactionEmojis = listOf("❤️", "👍", "😂", "😮", "😢", "🙏")
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -209,6 +220,9 @@ fun ChatDetailScreen(
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
     val typingIndicator by viewModel.typingIndicator.collectAsStateWithLifecycle()
     val webSocketStatus by viewModel.webSocketStatus.collectAsStateWithLifecycle()
+    val chatDrafts by viewModel.chatDrafts.collectAsStateWithLifecycle()
+    val chatMgmtMap by viewModel.chatManagementMap.collectAsStateWithLifecycle()
+    val scheduledEvents by viewModel.scheduledEvents.collectAsStateWithLifecycle()
 
     val senderDisplayName = userProfile?.displayName ?: "أنا"
     DisposableEffect(viewModel.chatId, senderDisplayName) {
@@ -273,15 +287,39 @@ fun ChatDetailScreen(
         webSocketUrl = webSocketUrl,
         webSocketEnabled = webSocketEnabled,
         snackbarHostState = snackbarHostState,
+        initialDraftText = chatDrafts[viewModel.chatId].orEmpty(),
+        chatMeta = chatMgmtMap[viewModel.chatId] ?: ChatManagementMeta(chatId = viewModel.chatId),
+        scheduledEvents = scheduledEvents,
         onBack = onBack,
         onStartCall = onStartCall,
         onMarkRead = { chat, messages ->
             viewModel.markRead(chat, messages, readReceiptsEnabled)
         },
+        onSaveDraft = { text -> viewModel.saveDraft(text) },
         onSendText = { chat, text ->
             viewModel.sendText(chat, senderDisplayName, text)
         },
+        onSendEnhancedText = { chat, text, topicTag, isSilent, schedMins, effect, viewOnce ->
+            viewModel.sendEnhancedText(chat, senderDisplayName, text, topicTag, isSilent, schedMins, effect, viewOnce)
+        },
+        onSendVideoNote = { chat, caption, durationSec, topicTag ->
+            viewModel.sendVideoNote(chat, senderDisplayName, caption, durationSec, topicTag)
+        },
+        onSendLiveLocation = { chat, label, lat, lng ->
+            viewModel.sendLiveLocation(chat, senderDisplayName, label, lat, lng)
+        },
+        onMarkViewOnceViewed = { msg -> viewModel.markViewOnceViewed(msg) },
+        onAddGroupTopic = { topic -> viewModel.addGroupTopic(topic) },
+        onTogglePinTopic = { topic -> viewModel.togglePinTopic(topic) },
+        onToggleHideMembers = { hide -> viewModel.toggleHideMembers(hide) },
+        onUpdatePermissions = { canPost, canInv -> viewModel.updateMemberPermissions(canPost, canInv) },
+        onUpdateWelcomeMessage = { txt -> viewModel.updateWelcomeMessage(txt) },
+        onResolveJoinRequest = { uid, app -> viewModel.resolveJoinRequest(uid, app) },
+        onCreateGroupEvent = { t, d, l -> viewModel.createGroupEvent(t, d, l) },
+        onToggleEventRsvp = { id -> viewModel.toggleEventRsvp(id) },
+        onRunInlineBotCommand = { chat, botHandle, cmd -> viewModel.runInlineBotCommand(chat, botHandle, cmd) },
         onComposerChanged = { text ->
+            viewModel.saveDraft(text)
             viewModel.onComposerTextChanged(senderDisplayName, text)
         },
         onSaveWebSocketConfig = onSaveWebSocketConfig,
@@ -435,16 +473,44 @@ fun ChatDetailContent(
     onVerifyAndUnlockKeyMessage: (ChatMessage, String) -> Unit = { _, _ -> },
     onToggleVaultHidden: (ChatMessage, Boolean) -> Unit = { _, _ -> },
     onChooseMessageEnding: (ChatMessage, Int) -> Unit = { _, _ -> },
-    onAdvanceMessageSequence: (ChatMessage) -> Unit = {}
+    onAdvanceMessageSequence: (ChatMessage) -> Unit = {},
+    initialDraftText: String = "",
+    chatMeta: ChatManagementMeta = ChatManagementMeta(),
+    scheduledEvents: List<ScheduledEvent> = emptyList(),
+    onSaveDraft: (String) -> Unit = {},
+    onSendEnhancedText: (ChatThread, String, String?, Boolean, Int, String?, Boolean) -> Unit = { chat, txt, _, _, _, _, _ -> onSendText(chat, txt) },
+    onSendVideoNote: (ChatThread, String, Long, String?) -> Unit = { _, _, _, _ -> },
+    onSendLiveLocation: (ChatThread, String, Double?, Double?) -> Unit = onSendLocation,
+    onMarkViewOnceViewed: (ChatMessage) -> Unit = {},
+    onAddGroupTopic: (String) -> Unit = {},
+    onTogglePinTopic: (String) -> Unit = {},
+    onToggleHideMembers: (Boolean) -> Unit = {},
+    onUpdatePermissions: (Boolean, Boolean) -> Unit = { _, _ -> },
+    onUpdateWelcomeMessage: (String) -> Unit = {},
+    onResolveJoinRequest: (String, Boolean) -> Unit = { _, _ -> },
+    onCreateGroupEvent: (String, String, String) -> Unit = { _, _, _ -> },
+    onToggleEventRsvp: (String) -> Unit = {},
+    onRunInlineBotCommand: (ChatThread, String, String) -> Unit = { _, _, _ -> }
 ) {
     val watsColors = LocalWatsChatColors.current
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var messageText by remember { mutableStateOf("") }
+    var messageText by remember { mutableStateOf(initialDraftText) }
+    var draftInitialized by remember { mutableStateOf(initialDraftText.isNotBlank()) }
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var searchFilterMode by remember { mutableStateOf("all") } // "all" | "media" | "links" | "files" | "hashtags" | "sender"
+    var activeTopicFilter by remember { mutableStateOf<String?>(null) }
+    var showFormattingBar by remember { mutableStateOf(false) }
+    var sendSilent by remember { mutableStateOf(false) }
+    var sendViewOnce by remember { mutableStateOf(false) }
+    var selectedEffect by remember { mutableStateOf<String?>(null) }
+    var scheduleMinutes by remember { mutableIntStateOf(0) }
+    var showVideoNoteDialog by remember { mutableStateOf(false) }
+    var showBotDialog by remember { mutableStateOf(false) }
+    var showGroupMgmtSheet by remember { mutableStateOf(false) }
     var showEmojiTray by remember { mutableStateOf(false) }
     var showStickerMaker by remember { mutableStateOf(false) }
     var showDoodleDialog by remember { mutableStateOf(false) }
@@ -466,6 +532,13 @@ fun ChatDetailContent(
     var activeSubThreadParent by remember { mutableStateOf<ChatMessage?>(null) }
     var showVaultSheet by remember { mutableStateOf(false) }
     var showTimelineArchive by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialDraftText) {
+        if (!draftInitialized && initialDraftText.isNotBlank() && messageText.isBlank()) {
+            messageText = initialDraftText
+            draftInitialized = true
+        }
+    }
 
     // Voice note recorder + player
     val voiceRecorder = remember(context) { VoiceNoteRecorder(context) }
@@ -695,16 +768,42 @@ fun ChatDetailContent(
             Column(modifier = Modifier.fillMaxSize()) {
                 AnimatedVisibility(visible = searchOpen) {
                     Surface(color = MaterialTheme.colorScheme.surface) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = { Text("ابحث داخل هذه المحادثة...") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(20.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
+                        Column {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = { Text("ابحث بالرسائل أو المرسل أو #وسم...") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    .testTag("chat_detail_search_input")
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    "all" to "الكل",
+                                    "media" to "صور/فيديو",
+                                    "links" to "روابط",
+                                    "files" to "ملفات",
+                                    "hashtags" to "#وسوم",
+                                    "sender" to "المرسل"
+                                ).forEach { (key, lbl) ->
+                                    FilterChip(
+                                        selected = searchFilterMode == key,
+                                        onClick = { searchFilterMode = key },
+                                        label = { Text(lbl, fontSize = 11.sp) },
+                                        modifier = Modifier.testTag("chat_search_filter_$key")
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -830,6 +929,59 @@ fun ChatDetailContent(
                     }
 
                     Surface(
+                        onClick = { showFormattingBar = !showFormattingBar },
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (showFormattingBar) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else watsColors.glassSurface,
+                        border = BorderStroke(1.dp, watsColors.glassBorder),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("toggle_formatting_bar_pill")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Tune,
+                                contentDescription = "أدوات التنسيق والإرسال",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "تنسيق وخيارات",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    if (currentChat?.chatType == "group" || currentChat?.chatType == "channel") {
+                        Surface(
+                            onClick = { showGroupMgmtSheet = true },
+                            shape = RoundedCornerShape(20.dp),
+                            color = watsColors.glassSurface,
+                            border = BorderStroke(1.dp, watsColors.glassBorder),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("group_topics_mgmt_pill")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = if (activeTopicFilter != null) "# $activeTopicFilter" else "المواضيع (${chatMeta.topics.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
                         onClick = onOpenSmartDnd,
                         shape = RoundedCornerShape(20.dp),
                         color = if (smartDndMode == SmartDndMode.OFF) {
@@ -875,6 +1027,30 @@ fun ChatDetailContent(
                     }
                 }
 
+                if (chatMeta.topics.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = activeTopicFilter == null,
+                            onClick = { activeTopicFilter = null },
+                            label = { Text("الكل", fontSize = 11.sp) }
+                        )
+                        chatMeta.topics.forEach { topic ->
+                            FilterChip(
+                                selected = activeTopicFilter == topic,
+                                onClick = { activeTopicFilter = if (activeTopicFilter == topic) null else topic },
+                                label = { Text("# $topic", fontSize = 11.sp) },
+                                modifier = Modifier.testTag("topic_chip_$topic")
+                            )
+                        }
+                    }
+                }
+
                 // Messages List
                 Box(modifier = Modifier.weight(1f)) {
                     when (messagesState) {
@@ -894,14 +1070,31 @@ fun ChatDetailContent(
                             )
                         }
                         is UiState.Success -> {
-                            val displayedMessages = remember(mainMessages, searchQuery) {
+                            val displayedMessages = remember(mainMessages, searchQuery, searchFilterMode, activeTopicFilter) {
+                                val topicFiltered = if (activeTopicFilter.isNullOrBlank()) mainMessages
+                                else mainMessages.filter { it.topicTag == activeTopicFilter }
+
+                                val modeFiltered = when (searchFilterMode) {
+                                    "media" -> topicFiltered.filter { it.imageBase64 != null || it.messageType == "video_note" }
+                                    "links" -> topicFiltered.filter { it.text.contains("http://") || it.text.contains("https://") }
+                                    "files" -> topicFiltered.filter { it.messageType == "file" || it.fileName != null }
+                                    "hashtags" -> topicFiltered.filter { it.hashtags.isNotEmpty() || it.text.contains("#") }
+                                    else -> topicFiltered
+                                }
+
                                 val q = searchQuery.trim().lowercase()
-                                if (q.isEmpty()) mainMessages
-                                else mainMessages.filter {
-                                    it.text.lowercase().contains(q) ||
-                                        it.pollQuestion.orEmpty().lowercase().contains(q) ||
-                                        it.fileName.orEmpty().lowercase().contains(q) ||
-                                        it.moodCondition.orEmpty().lowercase().contains(q)
+                                if (q.isEmpty()) modeFiltered
+                                else if (searchFilterMode == "sender") {
+                                    modeFiltered.filter { it.senderName.lowercase().contains(q) }
+                                } else {
+                                    modeFiltered.filter {
+                                        it.text.lowercase().contains(q) ||
+                                            it.senderName.lowercase().contains(q) ||
+                                            it.pollQuestion.orEmpty().lowercase().contains(q) ||
+                                            it.fileName.orEmpty().lowercase().contains(q) ||
+                                            it.moodCondition.orEmpty().lowercase().contains(q) ||
+                                            it.hashtags.any { tag -> tag.lowercase().contains(q) }
+                                    }
                                 }
                             }
                             if (displayedMessages.isEmpty()) {
@@ -976,6 +1169,7 @@ fun ChatDetailContent(
                                                 onChooseEnding = { optIdx -> onChooseMessageEnding(msg, optIdx) },
                                                 onAdvanceSequence = { onAdvanceMessageSequence(msg) },
                                                 onVerifyKeyUnlock = { entered -> onVerifyAndUnlockKeyMessage(msg, entered) },
+                                                onMarkViewOnceViewed = { onMarkViewOnceViewed(msg) },
                                                 onLongClick = { selectedMessageForMenu = msg }
                                             )
                                         }
@@ -1030,6 +1224,37 @@ fun ChatDetailContent(
                         },
                         onDeleteCustomSticker = onDeleteCustomSticker,
                         onOpenStickerMaker = { showStickerMaker = true }
+                    )
+                }
+
+                AnimatedVisibility(visible = showFormattingBar && !isChannelReadOnly) {
+                    FormattingAndSendOptionsBar(
+                        isSilent = sendSilent,
+                        onToggleSilent = { sendSilent = !sendSilent },
+                        isViewOnce = sendViewOnce,
+                        onToggleViewOnce = { sendViewOnce = !sendViewOnce },
+                        selectedEffect = selectedEffect,
+                        onSelectEffect = { selectedEffect = it },
+                        scheduleDelayMinutes = scheduleMinutes,
+                        onSelectScheduleMinutes = { scheduleMinutes = it },
+                        selectedTopic = activeTopicFilter,
+                        onClearTopic = { activeTopicFilter = null },
+                        onInsertToken = { token ->
+                            val updated = if (token == "#") {
+                                if (messageText.isBlank()) "#" else "${messageText.trimEnd()} #"
+                            } else {
+                                com.example.data.model.MadarUtilities.formatMarkdownToken(messageText, token)
+                            }
+                            messageText = updated
+                            onComposerChanged(updated)
+                        },
+                        onOpenVideoNote = { showVideoNoteDialog = true },
+                        onOpenBotRunner = { showBotDialog = true },
+                        onMentionAll = {
+                            val updated = if (messageText.isBlank()) "@all " else "${messageText.trimEnd()} @all "
+                            messageText = updated
+                            onComposerChanged(updated)
+                        }
                     )
                 }
 
@@ -1225,7 +1450,16 @@ fun ChatDetailContent(
                                         keyboardActions = KeyboardActions(
                                             onSend = {
                                                 if (enterToSend && currentChat != null && messageText.isNotBlank()) {
-                                                    onSendText(currentChat, messageText)
+                                                    if (sendSilent || sendViewOnce || selectedEffect != null || scheduleMinutes > 0 || activeTopicFilter != null) {
+                                                        onSendEnhancedText(currentChat, messageText, activeTopicFilter, sendSilent, scheduleMinutes, selectedEffect, sendViewOnce)
+                                                        sendSilent = false
+                                                        sendViewOnce = false
+                                                        selectedEffect = null
+                                                        scheduleMinutes = 0
+                                                    } else {
+                                                        onSendText(currentChat, messageText)
+                                                        onSaveDraft("")
+                                                    }
                                                     messageText = ""
                                                 }
                                             }
@@ -1273,7 +1507,16 @@ fun ChatDetailContent(
                                 Surface(
                                     onClick = {
                                         if (currentChat != null) {
-                                            onSendText(currentChat, messageText)
+                                            if (sendSilent || sendViewOnce || selectedEffect != null || scheduleMinutes > 0 || activeTopicFilter != null) {
+                                                onSendEnhancedText(currentChat, messageText, activeTopicFilter, sendSilent, scheduleMinutes, selectedEffect, sendViewOnce)
+                                                sendSilent = false
+                                                sendViewOnce = false
+                                                selectedEffect = null
+                                                scheduleMinutes = 0
+                                            } else {
+                                                onSendText(currentChat, messageText)
+                                                onSaveDraft("")
+                                            }
                                             messageText = ""
                                         }
                                     },
@@ -1532,6 +1775,10 @@ fun ChatDetailContent(
             onShareLocation = { label, lat, lng ->
                 onSendLocation(currentChat, label, lat, lng)
                 showLocationDialog = false
+            },
+            onShareLiveLocation = { label, lat, lng ->
+                onSendLiveLocation(currentChat, label, lat, lng)
+                showLocationDialog = false
             }
         )
     }
@@ -1582,7 +1829,8 @@ fun ChatDetailContent(
             onClearChat = { onClearChat(currentChat) },
             onCopiedInviteLink = {
                 scope.launch { snackbarHostState.showSnackbar("تم نسخ رابط الدعوة") }
-            }
+            },
+            onOpenGroupManagement = { showGroupMgmtSheet = true }
         )
     }
 
@@ -1700,6 +1948,47 @@ fun ChatDetailContent(
             }
         )
     }
+
+    if (showVideoNoteDialog && currentChat != null) {
+        VideoNoteComposerDialog(
+            onDismiss = { showVideoNoteDialog = false },
+            onSendVideoNote = { caption, dur ->
+                onSendVideoNote(currentChat, caption, dur, activeTopicFilter)
+                showVideoNoteDialog = false
+            }
+        )
+    }
+
+    if (showBotDialog && currentChat != null) {
+        InlineBotCommandDialog(
+            onDismiss = { showBotDialog = false },
+            onExecuteBot = { botHandle, cmd ->
+                onRunInlineBotCommand(currentChat, botHandle, cmd)
+                showBotDialog = false
+            }
+        )
+    }
+
+    if (showGroupMgmtSheet && currentChat != null) {
+        GroupAndChannelManagementSheet(
+            chat = currentChat,
+            messages = messageList,
+            meta = chatMeta,
+            events = scheduledEvents,
+            currentUserId = currentUserId,
+            activeTopicFilter = activeTopicFilter,
+            onSelectTopicFilter = { activeTopicFilter = it },
+            onAddTopic = onAddGroupTopic,
+            onTogglePinTopic = onTogglePinTopic,
+            onToggleHideMembers = onToggleHideMembers,
+            onUpdatePermissions = onUpdatePermissions,
+            onUpdateWelcomeMessage = onUpdateWelcomeMessage,
+            onResolveJoinRequest = onResolveJoinRequest,
+            onCreateEvent = onCreateGroupEvent,
+            onToggleEventRsvp = onToggleEventRsvp,
+            onDismiss = { showGroupMgmtSheet = false }
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1722,6 +2011,7 @@ private fun MessageBubbleItem(
     onChooseEnding: (Int) -> Unit = {},
     onAdvanceSequence: () -> Unit = {},
     onVerifyKeyUnlock: (String) -> Unit = {},
+    onMarkViewOnceViewed: () -> Unit = {},
     onLongClick: () -> Unit
 ) {
     val watsColors = LocalWatsChatColors.current
@@ -1829,7 +2119,8 @@ private fun MessageBubbleItem(
                     onUnlockMood = onUnlockMood,
                     onChooseEnding = onChooseEnding,
                     onAdvanceSequence = onAdvanceSequence,
-                    onVerifyKeyUnlock = onVerifyKeyUnlock
+                    onVerifyKeyUnlock = onVerifyKeyUnlock,
+                    onMarkViewOnceViewed = onMarkViewOnceViewed
                 )
 
                 if (subThreadCount > 0 && !message.deleted) {

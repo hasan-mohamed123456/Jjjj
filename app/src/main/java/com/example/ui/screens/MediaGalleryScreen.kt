@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -42,7 +44,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -54,6 +55,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -62,18 +65,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.data.model.ChatThread
+import com.example.data.model.PostExtendedMeta
 import com.example.data.model.SocialComment
 import com.example.data.model.SocialPost
 import com.example.data.model.SocialStory
+import com.example.data.model.StoryExtendedMeta
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.ui.components.CreateSocialPostDialog
-import com.example.ui.components.CreateSocialStoryDialog
 import com.example.ui.components.CrossSectionShareSheet
+import com.example.ui.components.EnhancedStoryViewerDialog
+import com.example.ui.components.ExtendedStoryComposerDialog
 import com.example.ui.components.SocialCommentsSheet
 import com.example.ui.components.SocialPostCard
 import com.example.ui.components.SocialStoriesStrip
-import com.example.ui.components.SocialStoryViewerDialog
 import com.example.ui.components.decodeBase64ToBitmap
 import com.example.ui.theme.LocalWatsChatColors
 import kotlinx.coroutines.flow.Flow
@@ -100,10 +105,19 @@ fun MediaGalleryScreen(
     onDeletePost: (String) -> Unit,
     onCreateStory: (mediaType: String, text: String, bgHex: String, imageBase64: String?, videoUri: String?) -> Unit,
     onMarkStorySeen: (SocialStory) -> Unit,
-    onDeleteStory: (String) -> Unit
+    onDeleteStory: (String) -> Unit,
+    offensiveKeywords: List<String> = emptyList(),
+    onCreateExtendedMediaPost: ((String, List<String>, String?, String, PostExtendedMeta?) -> Unit)? = null,
+    onCreateExtendedStory: ((String, String, String, String?, String?, StoryExtendedMeta) -> Unit)? = null,
+    onVotePostPoll: (SocialPost, Int) -> Unit = { _, _ -> },
+    onVoteStoryPoll: (String, Int) -> Unit = { _, _ -> },
+    onSubmitStoryQa: (String, String) -> Unit = { _, _ -> },
+    onSaveStoryToHighlight: (String, String, String) -> Unit = { _, _, _ -> },
+    onSaveToCollection: (SocialPost) -> Unit = {}
 ) {
     val watsColors = LocalWatsChatColors.current
     var isGridView by remember { mutableStateOf(false) }
+    var activeFilter by remember { mutableStateOf("أصلي") }
     var showCreateMedia by remember { mutableStateOf(false) }
     var showCreateStory by remember { mutableStateOf(false) }
     var viewingStory by remember { mutableStateOf<SocialStory?>(null) }
@@ -111,9 +125,36 @@ fun MediaGalleryScreen(
     var commentingPost by remember { mutableStateOf<SocialPost?>(null) }
     var sharingPost by remember { mutableStateOf<SocialPost?>(null) }
 
+    val colorFilter = remember(activeFilter) {
+        when (activeFilter) {
+            "أبيض وأسود" -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+            "تباين عالٍ" -> ColorFilter.colorMatrix(
+                ColorMatrix(
+                    floatArrayOf(
+                        1.25f, 0f, 0f, 0f, -20f,
+                        0f, 1.25f, 0f, 0f, -20f,
+                        0f, 0f, 1.3f, 0f, -15f,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+            )
+            "ليلي أزرق" -> ColorFilter.colorMatrix(
+                ColorMatrix(
+                    floatArrayOf(
+                        0.9f, 0f, 0f, 0f, 0f,
+                        0f, 0.95f, 0f, 0f, 0f,
+                        0f, 0f, 1.25f, 0f, 15f,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+            )
+            else -> null
+        }
+    }
+
     val allPosts = (postsState as? UiState.Success)?.data.orEmpty()
     val mediaPosts = remember(allPosts) {
-        allPosts.filter { it.sectionType == "media" || it.mediaImagesBase64.isNotEmpty() }
+        allPosts.filter { !it.isArchived && !it.isDraft && (it.sectionType == "media" || it.mediaImagesBase64.isNotEmpty()) }
     }
     val stories = (storiesState as? UiState.Success)?.data.orEmpty()
 
@@ -124,7 +165,7 @@ fun MediaGalleryScreen(
             .windowInsetsPadding(WindowInsets.statusBars)
             .testTag("media_gallery_screen")
     ) {
-        Surface(color = watsColors.topBarContainer, tonalElevation = 0.dp) {
+        androidx.compose.material3.Surface(color = watsColors.topBarContainer, tonalElevation = 0.dp) {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -138,7 +179,7 @@ fun MediaGalleryScreen(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "معرض الصور، الألبومات المتعددة، والقصص المرئية",
+                            text = "معرض الصور، الفلاتر، الألبومات، والقصص التفاعلية",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -155,7 +196,10 @@ fun MediaGalleryScreen(
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     FilterChip(
                         selected = !isGridView,
                         onClick = { isGridView = false },
@@ -170,6 +214,14 @@ fun MediaGalleryScreen(
                         leadingIcon = { Icon(Icons.Filled.GridView, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         modifier = Modifier.testTag("media_mode_grid")
                     )
+                    listOf("أصلي", "ليلي أزرق", "تباين عالٍ", "أبيض وأسود").forEach { f ->
+                        FilterChip(
+                            selected = activeFilter == f,
+                            onClick = { activeFilter = f },
+                            label = { Text("فلتر: $f") },
+                            modifier = Modifier.testTag("media_filter_$f")
+                        )
+                    }
                 }
             }
         }
@@ -213,6 +265,7 @@ fun MediaGalleryScreen(
                                 bitmap = bmp.asImageBitmap(),
                                 contentDescription = post.caption.ifBlank { "صورة ألبوم" },
                                 contentScale = ContentScale.Crop,
+                                colorFilter = colorFilter,
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
@@ -342,6 +395,8 @@ fun MediaGalleryScreen(
                             onOpenShare = { sharingPost = it },
                             onToggleSave = onToggleSave,
                             onDeletePost = onDeletePost,
+                            onVotePoll = onVotePostPoll,
+                            onSaveToCollection = onSaveToCollection,
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
                     }
@@ -355,28 +410,39 @@ fun MediaGalleryScreen(
             sectionType = "media",
             groups = emptyList(),
             onDismiss = { showCreateMedia = false },
-            onPublish = { caption, images, videoUri, _, _, category ->
-                onCreateMediaPost(caption, images, videoUri, category)
+            onPublishExtended = { caption, images, videoUri, _, _, category, meta ->
+                if (onCreateExtendedMediaPost != null) {
+                    onCreateExtendedMediaPost(caption, images, videoUri, category, meta)
+                } else {
+                    onCreateMediaPost(caption, images, videoUri, category)
+                }
                 showCreateMedia = false
             }
         )
     }
 
     if (showCreateStory) {
-        CreateSocialStoryDialog(
+        ExtendedStoryComposerDialog(
             onDismiss = { showCreateStory = false },
-            onCreateStory = { mediaType, text, bgHex, img, vid ->
-                onCreateStory(mediaType, text, bgHex, img, vid)
+            onCreateStory = { mediaType, text, bgHex, img, vid, meta ->
+                if (onCreateExtendedStory != null) {
+                    onCreateExtendedStory(mediaType, text, bgHex, img, vid, meta)
+                } else {
+                    onCreateStory(mediaType, text, bgHex, img, vid)
+                }
                 showCreateStory = false
             }
         )
     }
 
     viewingStory?.let { st ->
-        SocialStoryViewerDialog(
+        EnhancedStoryViewerDialog(
             story = st,
             currentUserId = currentUserId,
             onDelete = onDeleteStory,
+            onSaveToHighlight = onSaveStoryToHighlight,
+            onVotePoll = onVoteStoryPoll,
+            onSubmitQaAnswer = onSubmitStoryQa,
             onDismiss = { viewingStory = null }
         )
     }
@@ -399,7 +465,9 @@ fun MediaGalleryScreen(
                 onDeletePost = {
                     onDeletePost(it)
                     inspectingPost = null
-                }
+                },
+                onVotePoll = onVotePostPoll,
+                onSaveToCollection = onSaveToCollection
             )
         }
     }
@@ -409,6 +477,7 @@ fun MediaGalleryScreen(
             post = post,
             commentsFlow = observeComments(post.id),
             currentUserProfile = userProfile,
+            offensiveKeywords = offensiveKeywords,
             onAddComment = { txt -> onAddComment(post, txt) },
             onDismiss = { commentingPost = null }
         )

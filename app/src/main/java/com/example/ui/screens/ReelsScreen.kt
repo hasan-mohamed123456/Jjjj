@@ -25,12 +25,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
@@ -40,10 +42,12 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -63,6 +67,8 @@ import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.ui.components.CreateSocialPostDialog
 import com.example.ui.components.CrossSectionShareSheet
+import com.example.ui.components.LiveStreamDialog
+import com.example.ui.components.ReelsStudioSheet
 import com.example.ui.components.SocialCommentsSheet
 import com.example.ui.components.UserAvatar
 import kotlinx.coroutines.flow.Flow
@@ -81,15 +87,19 @@ fun ReelsScreen(
     onShareToSection: (SocialPost, String) -> Unit,
     onShareAsStory: (SocialPost) -> Unit,
     onShareToChat: (SocialPost, ChatThread) -> Unit,
-    onDeleteReel: (String) -> Unit
+    onDeleteReel: (String) -> Unit,
+    offensiveKeywords: List<String> = emptyList()
 ) {
     var showCreateReel by remember { mutableStateOf(false) }
+    var showStudioSheet by remember { mutableStateOf(false) }
+    var showLiveStream by remember { mutableStateOf(false) }
+    var playbackSpeed by remember { mutableFloatStateOf(1f) }
     var commentingPost by remember { mutableStateOf<SocialPost?>(null) }
     var sharingPost by remember { mutableStateOf<SocialPost?>(null) }
 
     val allPosts = (postsState as? UiState.Success)?.data.orEmpty()
     val reels = remember(allPosts) {
-        allPosts.filter { it.sectionType == "reel" }
+        allPosts.filter { it.sectionType == "reel" && !it.isArchived && !it.isDraft }
     }
 
     Box(
@@ -134,23 +144,32 @@ fun ReelsScreen(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "أنشئ أول مقطع قصير مع عنوان موسيقي وشاركه عبر جميع أقسام التطبيق.",
+                    text = "أنشئ أول مقطع قصير مع عنوان موسيقي أو استخدم قوالب الاستوديو الجاهزة.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color(0xFF93A8D1)
                 )
                 Spacer(modifier = Modifier.height(18.dp))
-                Button(
-                    onClick = { showCreateReel = true },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF1D4ED8),
-                        contentColor = Color.White
-                    ),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.testTag("reels_empty_create_button")
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("إنشاء ريل جديد")
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = { showCreateReel = true },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF1D4ED8),
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.testTag("reels_empty_create_button")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("إنشاء ريل")
+                    }
+                    OutlinedButton(
+                        onClick = { showStudioSheet = true },
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.testTag("reels_empty_studio_button")
+                    ) {
+                        Text("القوالب والاستوديو", color = Color(0xFF93C5FD))
+                    }
                 }
             }
         } else {
@@ -207,19 +226,16 @@ fun ReelsScreen(
                                         modifier = Modifier.size(38.dp)
                                     )
                                 }
-                                if (!reel.videoUri.isNullOrBlank()) {
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Text(
-                                        text = "مقطع فيديو جاهز",
-                                        color = Color(0xFF93C5FD),
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = "السرعة ${playbackSpeed}x • مقطع تفاعلي",
+                                    color = Color(0xFF93C5FD),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
                             }
                         }
                     }
 
-                    // Bottom gradient scrim
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -232,7 +248,6 @@ fun ReelsScreen(
                             )
                     )
 
-                    // Right action rail
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -308,7 +323,6 @@ fun ReelsScreen(
                         }
                     }
 
-                    // Bottom left metadata
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
@@ -372,7 +386,6 @@ fun ReelsScreen(
             }
         }
 
-        // Top overlay header
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -387,18 +400,32 @@ fun ReelsScreen(
                 fontWeight = FontWeight.ExtraBold,
                 color = Color.White
             )
-            Button(
-                onClick = { showCreateReel = true },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF1D4ED8),
-                    contentColor = Color.White
-                ),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.testTag("reels_create_button")
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("نشر ريل")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = { showLiveStream = true },
+                    modifier = Modifier.testTag("reels_live_button")
+                ) {
+                    Icon(Icons.Filled.LiveTv, contentDescription = "بث مباشر", tint = Color(0xFF38BDF8))
+                }
+                IconButton(
+                    onClick = { showStudioSheet = true },
+                    modifier = Modifier.testTag("reels_studio_button")
+                ) {
+                    Icon(Icons.Filled.AutoFixHigh, contentDescription = "استوديو الريلز", tint = Color.White)
+                }
+                Button(
+                    onClick = { showCreateReel = true },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF1D4ED8),
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.testTag("reels_create_button")
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("نشر ريل")
+                }
             }
         }
     }
@@ -415,11 +442,40 @@ fun ReelsScreen(
         )
     }
 
+    if (showStudioSheet) {
+        ReelsStudioSheet(
+            reels = reels,
+            selectedSpeed = playbackSpeed,
+            onSelectSpeed = { playbackSpeed = it },
+            onApplyTemplate = { caption, audioTitle, category ->
+                onCreateReel(caption, null, audioTitle, category)
+                showStudioSheet = false
+            },
+            onLaunchLive = {
+                showStudioSheet = false
+                showLiveStream = true
+            },
+            onDismiss = { showStudioSheet = false }
+        )
+    }
+
+    if (showLiveStream) {
+        LiveStreamDialog(
+            userProfile = userProfile,
+            onPublishSummary = { summary ->
+                onCreateReel(summary, null, "بث مباشر • مدار", "فيديو")
+                showLiveStream = false
+            },
+            onDismiss = { showLiveStream = false }
+        )
+    }
+
     commentingPost?.let { post ->
         SocialCommentsSheet(
             post = post,
             commentsFlow = observeComments(post.id),
             currentUserProfile = userProfile,
+            offensiveKeywords = offensiveKeywords,
             onAddComment = { txt -> onAddComment(post, txt) },
             onDismiss = { commentingPost = null }
         )

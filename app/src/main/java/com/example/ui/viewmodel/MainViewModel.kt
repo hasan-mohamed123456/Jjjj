@@ -6,22 +6,38 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.firebase.ChatDataSource
 import com.example.data.firebase.MessageContentDraft
 import com.example.data.model.CallRecord
+import com.example.data.model.ChatFolderConfig
+import com.example.data.model.ChatManagementMeta
 import com.example.data.model.ChatThread
 import com.example.data.model.ChatWallpaperPreset
+import com.example.data.model.ConnectedSession
 import com.example.data.model.Contact
 import com.example.data.model.CustomSticker
+import com.example.data.model.DeletedPostBackup
+import com.example.data.model.FriendNote
+import com.example.data.model.FriendRequest
+import com.example.data.model.MadarUtilities
+import com.example.data.model.MarketplaceItem
 import com.example.data.model.MoodAura
+import com.example.data.model.PostExtendedMeta
+import com.example.data.model.PrivacySettings
+import com.example.data.model.SavedCollection
+import com.example.data.model.ScheduledEvent
 import com.example.data.model.SmartDndMode
 import com.example.data.model.SocialComment
 import com.example.data.model.SocialFollow
 import com.example.data.model.SocialGroup
+import com.example.data.model.SocialPage
 import com.example.data.model.SocialPost
 import com.example.data.model.SocialStory
 import com.example.data.model.StatusUpdate
+import com.example.data.model.StoryExtendedMeta
+import com.example.data.model.StoryHighlight
 import com.example.data.model.ThemeMode
 import com.example.data.model.TimeCapsuleEntry
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
+import com.example.data.model.UserProfileExtras
 import com.example.data.preferences.ThemePreferences
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -33,6 +49,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -116,6 +134,72 @@ class MainViewModel(
     val timeCapsules: StateFlow<List<TimeCapsuleEntry>> = themePreferences.timeCapsules
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
 
+    val chatDrafts: StateFlow<Map<String, String>> = themePreferences.chatDrafts
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
+
+    val chatFolders: StateFlow<List<ChatFolderConfig>> = themePreferences.chatFolders
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val lockedChatIds: StateFlow<List<String>> = themePreferences.lockedChatIds
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val lockedChatsSecretCode: StateFlow<String?> = themePreferences.lockedChatsSecretCode
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
+
+    val privacySettings: StateFlow<PrivacySettings> = themePreferences.privacySettings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), PrivacySettings())
+
+    val connectedSessions: StateFlow<List<ConnectedSession>> = themePreferences.connectedSessions
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val scheduledEvents: StateFlow<List<ScheduledEvent>> = themePreferences.scheduledEvents
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val socialPages: StateFlow<List<SocialPage>> = themePreferences.socialPages
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val marketplaceItems: StateFlow<List<MarketplaceItem>> = themePreferences.marketplaceItems
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val friendNotes: StateFlow<List<FriendNote>> = themePreferences.friendNotes
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val savedCollections: StateFlow<List<SavedCollection>> = themePreferences.savedCollections
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val storyHighlights: StateFlow<List<StoryHighlight>> = themePreferences.storyHighlights
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val recentlyDeletedPosts: StateFlow<List<DeletedPostBackup>> = themePreferences.recentlyDeletedPosts
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val friendRequests: StateFlow<List<FriendRequest>> = themePreferences.friendRequests
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val closeFriendsUids: StateFlow<List<String>> = themePreferences.closeFriendsUids
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val restrictedUids: StateFlow<List<String>> = themePreferences.restrictedUids
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val mutedUids: StateFlow<List<String>> = themePreferences.mutedUids
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val offensiveKeywords: StateFlow<List<String>> = themePreferences.offensiveKeywords
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val userProfileExtras: StateFlow<UserProfileExtras> = themePreferences.userProfileExtras
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UserProfileExtras(uid = currentUserId))
+
+    val postExtendedMap: StateFlow<Map<String, PostExtendedMeta>> = themePreferences.postExtendedMap
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
+
+    val storyExtendedMap: StateFlow<Map<String, StoryExtendedMeta>> = themePreferences.storyExtendedMap
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
+
+    val registeredAccounts: StateFlow<List<UserProfile>> = themePreferences.registeredAccountProfiles
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
     val userProfile: StateFlow<UiState<UserProfile?>> = repository.observeUserProfile(currentUserId)
         .toUiState("تعذر تحميل الملف الشخصي")
 
@@ -131,11 +215,59 @@ class MainViewModel(
     val calls: StateFlow<UiState<List<CallRecord>>> = repository.observeCalls(currentUserId)
         .toUiState("تعذر تحميل سجل المكالمات")
 
-    val socialPosts: StateFlow<UiState<List<SocialPost>>> = repository.observeSocialPosts()
-        .toUiState("تعذر تحميل المنشورات")
+    val socialPosts: StateFlow<UiState<List<SocialPost>>> = combine(
+        repository.observeSocialPosts(),
+        themePreferences.postExtendedMap
+    ) { posts, extMap ->
+        posts.map { post ->
+            val ext = extMap[post.id] ?: return@map post
+            post.copy(
+                feelingMood = ext.feelingMood ?: post.feelingMood,
+                backgroundHex = ext.backgroundHex ?: post.backgroundHex,
+                taggedFriends = ext.taggedFriends.ifEmpty { post.taggedFriends },
+                pollQuestion = ext.pollQuestion ?: post.pollQuestion,
+                pollOptions = ext.pollOptions.ifEmpty { post.pollOptions },
+                pollVotes = ext.pollVotes.ifEmpty { post.pollVotes },
+                collabHandle = ext.collabHandle ?: post.collabHandle,
+                isPinnedToProfile = ext.isPinnedToProfile || post.isPinnedToProfile,
+                isArchived = ext.isArchived || post.isArchived,
+                isDraft = ext.isDraft || post.isDraft,
+                scheduledAtMillis = ext.scheduledAtMillis ?: post.scheduledAtMillis,
+                edited = ext.edited || post.edited,
+                viewsCount = maxOf(post.viewsCount, ext.viewsCount),
+                locationLabel = ext.locationLabel ?: post.locationLabel,
+                externalLink = ext.externalLink ?: post.externalLink
+            )
+        }
+    }.toUiState("تعذر تحميل المنشورات")
 
-    val socialStories: StateFlow<UiState<List<SocialStory>>> = repository.observeSocialStories()
-        .toUiState("تعذر تحميل القصص")
+    val socialStories: StateFlow<UiState<List<SocialStory>>> = combine(
+        repository.observeSocialStories(),
+        themePreferences.storyExtendedMap
+    ) { stories, extMap ->
+        stories.map { story ->
+            val ext = extMap[story.id] ?: return@map story
+            story.copy(
+                musicTitle = ext.musicTitle ?: story.musicTitle,
+                stickerEmoji = ext.stickerEmoji ?: story.stickerEmoji,
+                locationTag = ext.locationTag ?: story.locationTag,
+                linkUrl = ext.linkUrl ?: story.linkUrl,
+                audienceType = ext.audienceType,
+                hiddenFromUids = ext.hiddenFromUids,
+                pollQuestion = ext.pollQuestion ?: story.pollQuestion,
+                pollOptions = ext.pollOptions.ifEmpty { story.pollOptions },
+                pollVotes = ext.pollVotes.ifEmpty { story.pollVotes },
+                quizQuestion = ext.quizQuestion ?: story.quizQuestion,
+                quizOptions = ext.quizOptions.ifEmpty { story.quizOptions },
+                quizCorrectIdx = ext.quizCorrectIdx,
+                qaPrompt = ext.qaPrompt ?: story.qaPrompt,
+                qaAnswers = ext.qaAnswers.ifEmpty { story.qaAnswers },
+                countdownTitle = ext.countdownTitle ?: story.countdownTitle,
+                countdownMillis = ext.countdownMillis ?: story.countdownMillis,
+                isDualCamera = ext.isDualCamera || story.isDualCamera
+            )
+        }
+    }.toUiState("تعذر تحميل القصص")
 
     val socialGroups: StateFlow<UiState<List<SocialGroup>>> = repository.observeSocialGroups()
         .toUiState("تعذر تحميل المجموعات")
@@ -567,6 +699,7 @@ class MainViewModel(
         groupId: String? = null,
         groupName: String? = null,
         categoryTag: String = "عام",
+        extendedMeta: PostExtendedMeta? = null,
         onPosted: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -581,8 +714,13 @@ class MainViewModel(
                 groupId = groupId,
                 groupName = groupName,
                 categoryTag = categoryTag
-            ).onSuccess {
-                _events.tryEmit("تم النشر بنجاح ✨")
+            ).onSuccess { created ->
+                if (extendedMeta != null) {
+                    themePreferences.updatePostExtendedMeta(created.id) {
+                        extendedMeta.copy(postId = created.id)
+                    }
+                }
+                _events.tryEmit(if (extendedMeta?.isDraft == true) "تم حفظ المسودة 📝" else "تم النشر بنجاح ✨")
                 onPosted()
             }.onFailure {
                 _events.tryEmit(it.localizedMessage ?: "تعذر إتمام النشر")
@@ -610,10 +748,26 @@ class MainViewModel(
     }
 
     fun addSocialComment(post: SocialPost, author: UserProfile, text: String, onAdded: () -> Unit = {}) {
+        if (MadarUtilities.containsBlockedKeyword(text, offensiveKeywords.value)) {
+            _events.tryEmit("تم حجب التعليق لاحتوائه على كلمة محظورة 🚫")
+            return
+        }
         viewModelScope.launch {
             repository.addSocialComment(post, author, text)
                 .onSuccess { onAdded() }
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر إرسال التعليق") }
+        }
+    }
+
+    fun voteSocialPostPoll(postId: String, optionIdx: Int) {
+        viewModelScope.launch {
+            themePreferences.updatePostExtendedMeta(postId) { meta ->
+                val votes = meta.pollVotes.toMutableMap()
+                val key = optionIdx.toString()
+                votes[key] = (votes[key] ?: 0L) + 1L
+                meta.copy(pollVotes = votes)
+            }
+            _events.tryEmit("تم تسجيل صوتك في الاستطلاع")
         }
     }
 
@@ -659,17 +813,49 @@ class MainViewModel(
         backgroundHex: String = "#0B2559",
         imageBase64: String? = null,
         videoUri: String? = null,
+        extendedMeta: StoryExtendedMeta? = null,
         onCreated: () -> Unit = {}
     ) {
         viewModelScope.launch {
             _isActionBusy.value = true
             repository.createSocialStory(author, mediaType, text, backgroundHex, imageBase64, videoUri)
                 .onSuccess {
+                    if (extendedMeta != null) {
+                        val latestId = repository.observeSocialStories().firstOrNull()
+                            ?.firstOrNull { it.authorId == author.uid }?.id
+                        if (!latestId.isNullOrBlank()) {
+                            themePreferences.updateStoryExtendedMeta(latestId) {
+                                extendedMeta.copy(storyId = latestId)
+                            }
+                        }
+                    }
                     _events.tryEmit("تم نشر القصة بنجاح")
                     onCreated()
                 }
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر نشر القصة") }
             _isActionBusy.value = false
+        }
+    }
+
+    fun voteStoryPoll(storyId: String, optionIdx: Int) {
+        viewModelScope.launch {
+            themePreferences.updateStoryExtendedMeta(storyId) { meta ->
+                val votes = meta.pollVotes.toMutableMap()
+                val key = optionIdx.toString()
+                votes[key] = (votes[key] ?: 0L) + 1L
+                meta.copy(pollVotes = votes)
+            }
+        }
+    }
+
+    fun submitStoryQaAnswer(storyId: String, answerText: String) {
+        val clean = answerText.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            themePreferences.updateStoryExtendedMeta(storyId) { meta ->
+                meta.copy(qaAnswers = (meta.qaAnswers + clean).takeLast(12))
+            }
+            _events.tryEmit("تم إرسال إجابتك لصاحب القصة ✨")
         }
     }
 
@@ -722,6 +908,212 @@ class MainViewModel(
                     _events.tryEmit(if (nowFollowing) "تمت متابعة $targetName" else "تم إلغاء متابعة $targetName")
                 }
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر تحديث المتابعة") }
+        }
+    }
+
+    // --- UNIFIED 4-PLATFORM EXTENDED ACTIONS ---
+
+    fun addChatFolder(title: String, filterType: String) {
+        viewModelScope.launch {
+            themePreferences.addCustomChatFolder(title, filterType)
+            _events.tryEmit("تم إنشاء مجلد \"$title\"")
+        }
+    }
+
+    fun toggleLockedChat(chatId: String, lock: Boolean) {
+        viewModelScope.launch {
+            themePreferences.toggleLockedChat(chatId, lock)
+            _events.tryEmit(if (lock) "تم قفل المحادثة 🔐" else "تم فتح قفل المحادثة")
+        }
+    }
+
+    fun setLockedChatsSecretCode(code: String?) {
+        viewModelScope.launch {
+            themePreferences.setLockedChatsSecretCode(code)
+            _events.tryEmit(if (code.isNullOrBlank()) "تم إزالة الكود السري للدردشات" else "تم تعيين الكود السري للمحادثات المقفلة")
+        }
+    }
+
+    fun switchAccount(targetUid: String) {
+        viewModelScope.launch {
+            val switched = themePreferences.switchRegisteredAccount(targetUid)
+            _events.tryEmit(if (switched != null) "تم التبديل إلى @${switched.handle}" else "تعذر التبديل للحساب")
+        }
+    }
+
+    fun createCallScheduleEvent(title: String, location: String) {
+        viewModelScope.launch {
+            themePreferences.addScheduledEvent(
+                scopeId = "global",
+                title = title,
+                description = "مكالمة صوتية/مرئية مجدولة",
+                location = location,
+                eventAtMillis = System.currentTimeMillis() + 3_600_000L,
+                creatorUid = currentUserId,
+                eventType = "voice_chat"
+            )
+            _events.tryEmit("تمت جدولة المكالمة الجماعية 📞")
+        }
+    }
+
+    fun toggleEventRsvp(eventId: String) {
+        viewModelScope.launch { themePreferences.toggleEventRsvp(eventId, currentUserId) }
+    }
+
+    fun updatePrivacySettings(transform: (PrivacySettings) -> PrivacySettings) {
+        viewModelScope.launch { themePreferences.updatePrivacySettings(transform) }
+    }
+
+    fun addConnectedSession(deviceName: String, platform: String, locationLabel: String) {
+        viewModelScope.launch {
+            themePreferences.addConnectedSession(deviceName, platform, locationLabel)
+            _events.tryEmit("تم ربط الجهاز: $deviceName")
+        }
+    }
+
+    fun terminateSession(sessionId: String) {
+        viewModelScope.launch {
+            themePreferences.terminateSession(sessionId)
+            _events.tryEmit("تم إنهاء الجلسة")
+        }
+    }
+
+    fun terminateAllOtherSessions() {
+        viewModelScope.launch {
+            themePreferences.terminateAllOtherSessions()
+            _events.tryEmit("تم تسجيل الخروج من جميع الجلسات الأخرى")
+        }
+    }
+
+    fun updateOffensiveKeywords(keywords: List<String>) {
+        viewModelScope.launch {
+            themePreferences.updateOffensiveKeywords(keywords)
+            _events.tryEmit("تم تحديث قائمة الكلمات المحظورة")
+        }
+    }
+
+    fun toggleCloseFriend(uid: String) {
+        viewModelScope.launch { themePreferences.toggleCloseFriend(uid) }
+    }
+
+    fun toggleRestrictedUser(uid: String) {
+        viewModelScope.launch { themePreferences.toggleRestrictedUser(uid) }
+    }
+
+    fun toggleMutedUser(uid: String) {
+        viewModelScope.launch { themePreferences.toggleMutedUser(uid) }
+    }
+
+    fun clearLocalCaches() {
+        viewModelScope.launch {
+            repository.clearLocalCaches()
+                .onSuccess { freedKb -> _events.tryEmit("تم تنظيف ذاكرة التخزين المؤقت ($freedKb كيلوبايت) ✨") }
+                .onFailure { _events.tryEmit("تعذر تنظيف الذاكرة") }
+        }
+    }
+
+    suspend fun exportBackupJson(): String = themePreferences.exportBackupJson()
+
+    fun importBackupJson(rawJson: String) {
+        viewModelScope.launch {
+            themePreferences.importBackupJson(rawJson)
+                .onSuccess { _events.tryEmit("تم استيراد النسخة الاحتياطية بنجاح") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "ملف غير صالح") }
+        }
+    }
+
+    fun publishFriendNote(author: UserProfile, text: String, musicTitle: String? = null) {
+        viewModelScope.launch {
+            themePreferences.publishFriendNote(author.uid, author.displayName, text, musicTitle)
+            _events.tryEmit("تم نشر ملاحظتك لمدة 24 ساعة ✨")
+        }
+    }
+
+    fun addSocialPage(page: SocialPage) {
+        viewModelScope.launch {
+            themePreferences.addSocialPage(page)
+            _events.tryEmit("تم إنشاء صفحة \"${page.name}\"")
+        }
+    }
+
+    fun updateSocialPage(pageId: String, transform: (SocialPage) -> SocialPage) {
+        viewModelScope.launch { themePreferences.updateSocialPage(pageId, transform) }
+    }
+
+    fun addMarketplaceItem(item: MarketplaceItem) {
+        viewModelScope.launch {
+            themePreferences.addMarketplaceItem(item)
+            _events.tryEmit("تم نشر العرض في المتجر ✨")
+        }
+    }
+
+    fun savePostToCollection(collectionName: String, postId: String) {
+        viewModelScope.launch {
+            themePreferences.savePostToCollection(collectionName, postId)
+            _events.tryEmit("تم الحفظ في مجموعة \"$collectionName\"")
+        }
+    }
+
+    fun addStoryToHighlight(title: String, emoji: String, storyId: String) {
+        viewModelScope.launch {
+            themePreferences.addStoryToHighlight(title, emoji, storyId)
+            _events.tryEmit("تمت إضافة القصة إلى \"$title\"")
+        }
+    }
+
+    fun editSocialPost(post: SocialPost, newCaption: String, newCategory: String = post.categoryTag) {
+        viewModelScope.launch {
+            repository.editSocialPost(post, newCaption, newCategory)
+                .onSuccess { _events.tryEmit("تم تعديل المنشور") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر تعديل المنشور") }
+        }
+    }
+
+    fun archiveOrDeletePostWithBackup(post: SocialPost) {
+        viewModelScope.launch {
+            themePreferences.addDeletedPostBackup(
+                DeletedPostBackup(
+                    id = post.id,
+                    sectionType = post.sectionType,
+                    caption = post.caption,
+                    categoryTag = post.categoryTag,
+                    deletedAtMillis = System.currentTimeMillis()
+                )
+            )
+            repository.deleteSocialPost(post.id)
+                .onSuccess { _events.tryEmit("تم نقل المنشور إلى المحذوفات مؤخراً") }
+        }
+    }
+
+    fun restoreDeletedPost(backup: DeletedPostBackup, author: UserProfile) {
+        viewModelScope.launch {
+            repository.createSocialPost(author, backup.sectionType, backup.caption, categoryTag = backup.categoryTag)
+                .onSuccess {
+                    themePreferences.removeDeletedPostBackup(backup.id)
+                    _events.tryEmit("تمت استعادة المنشور إلى ملفك ♻️")
+                }
+        }
+    }
+
+    fun updatePostMeta(postId: String, transform: (PostExtendedMeta) -> PostExtendedMeta) {
+        viewModelScope.launch { themePreferences.updatePostExtendedMeta(postId, transform) }
+    }
+
+    fun updateStoryMeta(storyId: String, transform: (StoryExtendedMeta) -> StoryExtendedMeta) {
+        viewModelScope.launch { themePreferences.updateStoryExtendedMeta(storyId, transform) }
+    }
+
+    fun updateUserProfileExtras(transform: (UserProfileExtras) -> UserProfileExtras) {
+        viewModelScope.launch {
+            themePreferences.updateUserProfileExtras(transform)
+            _events.tryEmit("تم تحديث إعدادات الحساب الاحترافية")
+        }
+    }
+
+    fun respondFriendRequest(requestId: String, accept: Boolean) {
+        viewModelScope.launch {
+            themePreferences.respondFriendRequest(requestId, accept)
+            _events.tryEmit(if (accept) "تم قبول طلب الصداقة" else "تمت إزالة الطلب")
         }
     }
 

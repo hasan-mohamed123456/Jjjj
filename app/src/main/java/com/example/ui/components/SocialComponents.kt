@@ -32,23 +32,30 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Poll
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.AlertDialog
@@ -56,11 +63,14 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -91,6 +101,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.ChatThread
+import com.example.data.model.MadarUtilities
+import com.example.data.model.PostExtendedMeta
 import com.example.data.model.SocialComment
 import com.example.data.model.SocialGroup
 import com.example.data.model.SocialPost
@@ -226,6 +238,11 @@ fun SocialPostCard(
     onOpenShare: (SocialPost) -> Unit,
     onToggleSave: (SocialPost) -> Unit,
     onDeletePost: ((String) -> Unit)? = null,
+    onVotePoll: ((SocialPost, Int) -> Unit)? = null,
+    onEditPost: ((SocialPost) -> Unit)? = null,
+    onPinPost: ((SocialPost) -> Unit)? = null,
+    onArchivePost: ((SocialPost) -> Unit)? = null,
+    onSaveToCollection: ((SocialPost) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val watsColors = LocalWatsChatColors.current
@@ -233,6 +250,7 @@ fun SocialPostCard(
     val saved = currentUserId in post.savedBy
     val totalLikes = post.reactionCounts.values.sum().coerceAtLeast(post.likedBy.size.toLong())
     var showReactionBar by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
 
     Card(
         modifier = modifier
@@ -243,6 +261,13 @@ fun SocialPostCard(
         border = BorderStroke(1.dp, watsColors.divider)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
+            if (post.isPinnedToProfile) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
+                    Icon(Icons.Filled.PushPin, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("منشور مثبّت بالملف", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                }
+            }
             if (!post.sharedFromTitle.isNullOrBlank()) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -273,8 +298,12 @@ fun SocialPostCard(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        val titleText = buildString {
+                            append(post.authorName)
+                            if (!post.collabHandle.isNullOrBlank()) append(" × @${post.collabHandle}")
+                        }
                         Text(
-                            text = post.authorName,
+                            text = titleText,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -299,6 +328,14 @@ fun SocialPostCard(
                     }
                     val subtitle = buildString {
                         if (post.authorHandle.isNotBlank()) append("@${post.authorHandle}")
+                        if (!post.feelingMood.isNullOrBlank()) {
+                            if (isNotEmpty()) append(" • ")
+                            append("يشعر بـ ${post.feelingMood}")
+                        }
+                        if (!post.locationLabel.isNullOrBlank()) {
+                            if (isNotEmpty()) append(" • ")
+                            append("📍 ${post.locationLabel}")
+                        }
                         if (!post.groupName.isNullOrBlank()) {
                             if (isNotEmpty()) append(" • ")
                             append("👥 ${post.groupName}")
@@ -308,34 +345,152 @@ fun SocialPostCard(
                             if (isNotEmpty()) append(" • ")
                             append(formatted)
                         }
+                        if (post.edited) append(" (معدّل)")
                     }
                     Text(
                         text = subtitle.ifBlank { post.categoryTag },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                if (post.authorId == currentUserId && onDeletePost != null) {
-                    IconButton(onClick = { onDeletePost(post.id) }) {
-                        Icon(
-                            imageVector = Icons.Filled.DeleteOutline,
-                            contentDescription = "حذف المنشور",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                Box {
+                    if (post.authorId == currentUserId || onSaveToCollection != null) {
+                        IconButton(
+                            onClick = { showMoreMenu = true },
+                            modifier = Modifier.testTag("post_more_menu_${post.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = "خيارات المنشور",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
+                        if (onSaveToCollection != null) {
+                            DropdownMenuItem(
+                                text = { Text("حفظ في مجموعة مخصصة") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onSaveToCollection(post)
+                                }
+                            )
+                        }
+                        if (post.authorId == currentUserId && onEditPost != null) {
+                            DropdownMenuItem(
+                                text = { Text("تعديل المنشور") },
+                                leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onEditPost(post)
+                                },
+                                modifier = Modifier.testTag("post_edit_action_${post.id}")
+                            )
+                        }
+                        if (post.authorId == currentUserId && onPinPost != null) {
+                            DropdownMenuItem(
+                                text = { Text(if (post.isPinnedToProfile) "إلغاء التثبيت" else "تثبيت في الملف") },
+                                leadingIcon = { Icon(Icons.Filled.PushPin, contentDescription = null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onPinPost(post)
+                                }
+                            )
+                        }
+                        if (post.authorId == currentUserId && onArchivePost != null) {
+                            DropdownMenuItem(
+                                text = { Text("أرشفة المنشور") },
+                                leadingIcon = { Icon(Icons.Filled.Archive, contentDescription = null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onArchivePost(post)
+                                }
+                            )
+                        }
+                        if (post.authorId == currentUserId && onDeletePost != null) {
+                            DropdownMenuItem(
+                                text = { Text("حذف المنشور", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onDeletePost(post.id)
+                                }
+                            )
+                        }
                     }
                 }
             }
 
+            if (post.taggedFriends.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "مع: ${post.taggedFriends.joinToString("، ")}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
             if (post.caption.isNotBlank()) {
                 Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = post.caption,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                val bgHex = post.backgroundHex
+                if (!bgHex.isNullOrBlank() && post.mediaImagesBase64.isEmpty() && post.videoUri.isNullOrBlank()) {
+                    val bgColor = remember(bgHex) {
+                        try { Color(android.graphics.Color.parseColor(bgHex)) } catch (_: Exception) { Color(0xFF1D4ED8) }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = bgColor,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = post.caption,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier.padding(20.dp)
+                        )
+                    }
+                } else {
+                    Text(
+                        text = post.caption,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            if (!post.pollQuestion.isNullOrBlank() && post.pollOptions.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Poll, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(post.pollQuestion, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                        }
+                        val totalVotes = post.pollVotes.values.sum().coerceAtLeast(1L)
+                        post.pollOptions.forEachIndexed { idx, opt ->
+                            val count = post.pollVotes[idx.toString()] ?: 0L
+                            OutlinedButton(
+                                onClick = { onVotePoll?.invoke(post, idx) },
+                                modifier = Modifier.fillMaxWidth().testTag("post_poll_opt_${post.id}_$idx")
+                            ) {
+                                Text("$opt ($count)")
+                            }
+                            LinearProgressIndicator(
+                                progress = { (count.toFloat() / totalVotes.toFloat()).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
+                            )
+                        }
+                    }
+                }
             }
 
             if (post.mediaImagesBase64.isNotEmpty()) {
@@ -534,11 +689,17 @@ fun SocialCommentsSheet(
     post: SocialPost,
     commentsFlow: Flow<List<SocialComment>>,
     currentUserProfile: UserProfile?,
+    offensiveKeywords: List<String> = emptyList(),
     onAddComment: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val comments by commentsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val rawComments by commentsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    var newestFirst by remember { mutableStateOf(true) }
+    val comments = remember(rawComments, newestFirst) {
+        if (newestFirst) rawComments.reversed() else rawComments
+    }
     var commentText by remember { mutableStateOf("") }
+    var blockedNotice by remember { mutableStateOf<String?>(null) }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -547,17 +708,28 @@ fun SocialCommentsSheet(
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp)
         ) {
-            Text(
-                text = "التعليقات (${comments.size})",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "التعليقات (${comments.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                FilterChip(
+                    selected = newestFirst,
+                    onClick = { newestFirst = !newestFirst },
+                    label = { Text(if (newestFirst) "الأحدث أولاً" else "الأقدم أولاً") }
+                )
+            }
             Spacer(modifier = Modifier.height(10.dp))
 
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 120.dp, max = 340.dp),
+                    .heightIn(min = 120.dp, max = 320.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (comments.isEmpty()) {
@@ -604,6 +776,14 @@ fun SocialCommentsSheet(
                 }
             }
 
+            if (!blockedNotice.isNullOrBlank()) {
+                Text(
+                    text = blockedNotice!!,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
             Spacer(modifier = Modifier.height(12.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -611,7 +791,10 @@ fun SocialCommentsSheet(
             ) {
                 OutlinedTextField(
                     value = commentText,
-                    onValueChange = { commentText = it },
+                    onValueChange = {
+                        commentText = it
+                        blockedNotice = null
+                    },
                     placeholder = { Text("اكتب تعليقك…") },
                     singleLine = true,
                     modifier = Modifier
@@ -622,8 +805,12 @@ fun SocialCommentsSheet(
                 IconButton(
                     onClick = {
                         if (commentText.isNotBlank() && currentUserProfile != null) {
-                            onAddComment(commentText)
-                            commentText = ""
+                            if (MadarUtilities.containsBlockedKeyword(commentText, offensiveKeywords)) {
+                                blockedNotice = "تم منع التعليق لاحتوائه على كلمة محظورة 🚫"
+                            } else {
+                                onAddComment(commentText)
+                                commentText = ""
+                            }
                         }
                     },
                     modifier = Modifier.testTag("send_social_comment_button")
@@ -765,6 +952,15 @@ fun CreateSocialPostDialog(
     groups: List<SocialGroup>,
     defaultGroup: SocialGroup? = null,
     onDismiss: () -> Unit,
+    onPublishExtended: (
+        caption: String,
+        imagesBase64: List<String>,
+        videoUri: String?,
+        audioTitle: String?,
+        group: SocialGroup?,
+        category: String,
+        meta: PostExtendedMeta?
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
     onPublish: (
         caption: String,
         imagesBase64: List<String>,
@@ -772,7 +968,7 @@ fun CreateSocialPostDialog(
         audioTitle: String?,
         group: SocialGroup?,
         category: String
-    ) -> Unit
+    ) -> Unit = { _, _, _, _, _, _ -> }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -783,6 +979,18 @@ fun CreateSocialPostDialog(
     var selectedGroup by remember { mutableStateOf(defaultGroup) }
     var selectedCategory by remember { mutableStateOf("عام") }
     var showDoodleDialog by remember { mutableStateOf(false) }
+
+    // Extended options
+    var feelingMood by remember { mutableStateOf<String?>(null) }
+    var backgroundHex by remember { mutableStateOf<String?>(null) }
+    var locationLabel by remember { mutableStateOf("") }
+    var collabHandle by remember { mutableStateOf("") }
+    var taggedFriendInput by remember { mutableStateOf("") }
+    var includePoll by remember { mutableStateOf(false) }
+    var pollQuestion by remember { mutableStateOf("") }
+    var pollOptA by remember { mutableStateOf("نعم 👍") }
+    var pollOptB by remember { mutableStateOf("لا") }
+    var saveAsDraft by remember { mutableStateOf(false) }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(4)
@@ -817,7 +1025,10 @@ fun CreateSocialPostDialog(
         onDismissRequest = onDismiss,
         title = { Text(title, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
                 OutlinedTextField(
                     value = caption,
                     onValueChange = { caption = it },
@@ -884,6 +1095,81 @@ fun CreateSocialPostDialog(
                     }
                 }
 
+                // Mood + Colored Card + Poll + Collab + Location
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("😊 سعيد", "🚀 متحمس", "💡 ملهم", "☕ رايق").forEach { mood ->
+                        FilterChip(
+                            selected = feelingMood == mood,
+                            onClick = { feelingMood = if (feelingMood == mood) null else mood },
+                            label = { Text(mood) }
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = backgroundHex == "#1D4ED8",
+                        onClick = { backgroundHex = if (backgroundHex == null) "#1D4ED8" else null },
+                        label = { Text("خلفية ملونة") }
+                    )
+                    FilterChip(
+                        selected = includePoll,
+                        onClick = { includePoll = !includePoll },
+                        label = { Text("استطلاع 📊") },
+                        modifier = Modifier.testTag("post_toggle_poll_chip")
+                    )
+                    FilterChip(
+                        selected = saveAsDraft,
+                        onClick = { saveAsDraft = !saveAsDraft },
+                        label = { Text("حفظ كمسودة 📝") }
+                    )
+                }
+
+                if (includePoll) {
+                    OutlinedTextField(
+                        value = pollQuestion,
+                        onValueChange = { pollQuestion = it },
+                        label = { Text("سؤال الاستطلاع") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("post_poll_question_input")
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(value = pollOptA, onValueChange = { pollOptA = it }, label = { Text("خيار 1") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = pollOptB, onValueChange = { pollOptB = it }, label = { Text("خيار 2") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = locationLabel,
+                        onValueChange = { locationLabel = it },
+                        label = { Text("📍 الموقع") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = collabHandle,
+                        onValueChange = { collabHandle = it },
+                        label = { Text("🤝 شريك @") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                OutlinedTextField(
+                    value = taggedFriendInput,
+                    onValueChange = { taggedFriendInput = it },
+                    label = { Text("إشارة لأصدقاء (افصل بفاصلة)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
                 Text("التصنيف:", style = MaterialTheme.typography.labelMedium)
                 Row(
                     modifier = Modifier
@@ -927,6 +1213,17 @@ fun CreateSocialPostDialog(
         confirmButton = {
             Button(
                 onClick = {
+                    val tags = taggedFriendInput.split(",", "،").map { it.trim() }.filter { it.isNotEmpty() }
+                    val meta = PostExtendedMeta(
+                        feelingMood = feelingMood,
+                        backgroundHex = backgroundHex,
+                        taggedFriends = tags,
+                        collabHandle = collabHandle.trim().removePrefix("@").takeIf { it.isNotEmpty() },
+                        locationLabel = locationLabel.trim().takeIf { it.isNotEmpty() },
+                        pollQuestion = if (includePoll) pollQuestion.ifBlank { "ما رأيك؟" } else null,
+                        pollOptions = if (includePoll) listOf(pollOptA, pollOptB) else emptyList(),
+                        isDraft = saveAsDraft
+                    )
                     onPublish(
                         caption,
                         selectedImages.toList(),
@@ -935,10 +1232,19 @@ fun CreateSocialPostDialog(
                         selectedGroup,
                         selectedCategory
                     )
+                    onPublishExtended(
+                        caption,
+                        selectedImages.toList(),
+                        selectedVideoUri,
+                        audioTitle.takeIf { it.isNotBlank() },
+                        selectedGroup,
+                        selectedCategory,
+                        meta
+                    )
                 },
                 modifier = Modifier.testTag("publish_social_post_button")
             ) {
-                Text("نشر الآن")
+                Text(if (saveAsDraft) "حفظ المسودة" else "نشر الآن")
             }
         },
         dismissButton = {

@@ -73,7 +73,18 @@ data class UserProfile(
     val online: Boolean = true,
     @ServerTimestamp val lastSeen: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    // Extended profile identity (persisted locally / overlaid on UserProfile)
+    @get:Exclude val coverColorHex: String = "#0B2559",
+    @get:Exclude val workTitle: String = "",
+    @get:Exclude val educationTitle: String = "",
+    @get:Exclude val bioLinks: List<String> = emptyList(),
+    @get:Exclude val profileSong: String = "",
+    @get:Exclude val hobbies: List<String> = emptyList(),
+    @get:Exclude val isPrivateAccount: Boolean = false,
+    @get:Exclude val isProfessionalAccount: Boolean = false,
+    @get:Exclude val isBusinessMode: Boolean = false,
+    @get:Exclude val isPremiumMember: Boolean = false
 )
 
 @Keep
@@ -129,7 +140,18 @@ data class ChatThread(
     val pinnedMessageText: String? = null,
     val disappearingSeconds: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    // Extended group / channel / privacy capabilities
+    @get:Exclude val chatTopics: List<String> = emptyList(),
+    @get:Exclude val pinnedTopics: List<String> = emptyList(),
+    @get:Exclude val hideMemberList: Boolean = false,
+    @get:Exclude val joinRequests: List<String> = emptyList(),
+    @get:Exclude val adminsUids: List<String> = emptyList(),
+    @get:Exclude val welcomeMessage: String = "",
+    @get:Exclude val linkedCommunityId: String? = null,
+    @get:Exclude val memberCanPost: Boolean = true,
+    @get:Exclude val memberCanInvite: Boolean = true,
+    @get:Exclude val lockedByUids: List<String> = emptyList()
 ) {
     fun resolveTitle(currentUid: String): String {
         return when (chatType) {
@@ -211,7 +233,17 @@ data class ChatMessage(
     val isUrgentKey: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
-    @get:Exclude val isPendingWrite: Boolean = false
+    @get:Exclude val isPendingWrite: Boolean = false,
+    // Extended Telegram & WhatsApp messaging fields
+    @get:Exclude val topicTag: String? = null,
+    @get:Exclude val isSilent: Boolean = false,
+    @get:Exclude val scheduledAtMillis: Long? = null,
+    @get:Exclude val messageEffect: String? = null,
+    @get:Exclude val isViewOnce: Boolean = false,
+    @get:Exclude val viewedBy: List<String> = emptyList(),
+    @get:Exclude val isLiveLocation: Boolean = false,
+    @get:Exclude val hashtags: List<String> = emptyList(),
+    @get:Exclude val voiceTranscript: String? = null
 )
 
 @Keep
@@ -278,7 +310,24 @@ data class SocialPost(
     val commentCount: Long = 0L,
     val shareCount: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    // Extended Facebook & Instagram post fields
+    @get:Exclude val feelingMood: String? = null,
+    @get:Exclude val backgroundHex: String? = null,
+    @get:Exclude val taggedFriends: List<String> = emptyList(),
+    @get:Exclude val pollQuestion: String? = null,
+    @get:Exclude val pollOptions: List<String> = emptyList(),
+    @get:Exclude val pollVotes: Map<String, Long> = emptyMap(),
+    @get:Exclude val collabHandle: String? = null,
+    @get:Exclude val isPinnedToProfile: Boolean = false,
+    @get:Exclude val isArchived: Boolean = false,
+    @get:Exclude val isDraft: Boolean = false,
+    @get:Exclude val scheduledAtMillis: Long? = null,
+    @get:Exclude val originalAuthorTag: String? = null,
+    @get:Exclude val edited: Boolean = false,
+    @get:Exclude val viewsCount: Long = 0L,
+    @get:Exclude val locationLabel: String? = null,
+    @get:Exclude val externalLink: String? = null
 )
 
 @Keep
@@ -309,7 +358,25 @@ data class SocialStory(
     val backgroundHex: String = "#0B2559",
     val seenBy: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    // Extended Story interactive stickers & audience
+    @get:Exclude val musicTitle: String? = null,
+    @get:Exclude val stickerEmoji: String? = null,
+    @get:Exclude val locationTag: String? = null,
+    @get:Exclude val linkUrl: String? = null,
+    @get:Exclude val audienceType: String = "all", // "all" | "close_friends" | "custom_hide"
+    @get:Exclude val hiddenFromUids: List<String> = emptyList(),
+    @get:Exclude val pollQuestion: String? = null,
+    @get:Exclude val pollOptions: List<String> = emptyList(),
+    @get:Exclude val pollVotes: Map<String, Long> = emptyMap(),
+    @get:Exclude val quizQuestion: String? = null,
+    @get:Exclude val quizOptions: List<String> = emptyList(),
+    @get:Exclude val quizCorrectIdx: Int = 0,
+    @get:Exclude val qaPrompt: String? = null,
+    @get:Exclude val qaAnswers: List<String> = emptyList(),
+    @get:Exclude val countdownTitle: String? = null,
+    @get:Exclude val countdownMillis: Long? = null,
+    @get:Exclude val isDualCamera: Boolean = false
 )
 
 @Keep
@@ -324,7 +391,10 @@ data class SocialGroup(
     val memberUids: List<String> = emptyList(),
     val memberCount: Long = 1L,
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    @get:Exclude val isPrivate: Boolean = false,
+    @get:Exclude val groupFiles: List<String> = emptyList(),
+    @get:Exclude val rulesText: String = ""
 )
 
 @Keep
@@ -338,4 +408,234 @@ data class SocialFollow(
     val targetHandle: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+// --- EXTENDED PLATFORM DOMAIN MODELS (4-Platform Unified Features) ---
+
+@Keep
+data class PrivacySettings(
+    val hidePhoneNumber: Boolean = false,
+    val lastSeenAudience: String = "الكل", // "الكل" | "جهات الاتصال" | "لا أحد"
+    val profilePhotoAudience: String = "الكل",
+    val callsAudience: String = "الكل",
+    val groupsInviteAudience: String = "الكل",
+    val hideActivityStatus: Boolean = false,
+    val twoFactorEnabled: Boolean = false,
+    val twoFactorHint: String = "",
+    val passkeysEnabled: Boolean = false,
+    val biometricLockEnabled: Boolean = false,
+    val muteUnknownCallers: Boolean = false,
+    val protectIpInCalls: Boolean = false,
+    val scamAlertsEnabled: Boolean = true,
+    val sensitiveContentFilter: Boolean = true,
+    val autoDeleteAccountMonths: Int = 12, // 1, 3, 6, 12
+    val commentControlMode: String = "الكل", // "الكل" | "المتابعون" | "لا أحد"
+    val messageRequestControl: String = "طلبات المراسلة",
+    val reviewTagsBeforeShow: Boolean = false,
+    val profileVisibility: String = "عام" // "عام" | "الأصدقاء فقط" | "خاص"
+)
+
+@Keep
+data class ConnectedSession(
+    val id: String = "",
+    val deviceName: String = "",
+    val platform: String = "",
+    val locationLabel: String = "",
+    val lastActiveMillis: Long = 0L,
+    val isCurrent: Boolean = false
+)
+
+@Keep
+data class ScheduledEvent(
+    val id: String = "",
+    val scopeId: String = "", // chatId or pageId
+    val title: String = "",
+    val description: String = "",
+    val location: String = "",
+    val eventAtMillis: Long = 0L,
+    val rsvpGoingUids: List<String> = emptyList(),
+    val eventType: String = "group_event" // "group_event" | "voice_chat" | "call_link"
+)
+
+@Keep
+data class SocialPage(
+    val id: String = "",
+    val name: String = "",
+    val category: String = "",
+    val description: String = "",
+    val adminRoles: Map<String, String> = emptyMap(),
+    val followerCount: Int = 1,
+    val ratingAvg: Float = 4.8f,
+    val reviews: List<String> = emptyList(),
+    val scheduledPosts: List<String> = emptyList(),
+    val createdBy: String = ""
+)
+
+@Keep
+data class MarketplaceItem(
+    val id: String = "",
+    val title: String = "",
+    val priceLabel: String = "",
+    val category: String = "إلكترونيات",
+    val location: String = "بغداد",
+    val description: String = "",
+    val sellerUid: String = "",
+    val sellerName: String = "",
+    val sellerHandle: String = "",
+    val imageBase64: String? = null,
+    val itemType: String = "product" // "product" | "job" | "news"
+)
+
+@Keep
+data class FriendNote(
+    val id: String = "",
+    val authorUid: String = "",
+    val authorName: String = "",
+    val text: String = "",
+    val musicTitle: String? = null,
+    val createdAtMillis: Long = 0L
+)
+
+@Keep
+data class SavedCollection(
+    val id: String = "",
+    val name: String = "",
+    val postIds: List<String> = emptyList()
+)
+
+@Keep
+data class FriendRequest(
+    val id: String = "",
+    val fromUid: String = "",
+    val fromName: String = "",
+    val fromHandle: String = "",
+    val mutualCount: Int = 0,
+    val status: String = "pending" // "pending" | "accepted"
+)
+
+@Keep
+data class StoryHighlight(
+    val id: String = "",
+    val title: String = "",
+    val coverEmoji: String = "✨",
+    val storyIds: List<String> = emptyList()
+)
+
+@Keep
+data class DeletedPostBackup(
+    val id: String = "",
+    val sectionType: String = "community",
+    val caption: String = "",
+    val categoryTag: String = "عام",
+    val deletedAtMillis: Long = 0L
+)
+
+@Keep
+data class ChatFolderConfig(
+    val id: String = "",
+    val title: String = "",
+    val filterType: String = "all" // "all" | "unread" | "groups" | "channels" | "secret" | "locked"
+)
+
+@Keep
+data class ChatManagementMeta(
+    val chatId: String = "",
+    val topics: List<String> = emptyList(),
+    val pinnedTopics: List<String> = emptyList(),
+    val hideMemberList: Boolean = false,
+    val joinRequests: List<String> = emptyList(),
+    val adminsUids: List<String> = emptyList(),
+    val welcomeMessage: String = "",
+    val linkedCommunityId: String? = null,
+    val memberCanPost: Boolean = true,
+    val memberCanInvite: Boolean = true
+)
+
+@Keep
+data class MessageExtendedMeta(
+    val messageId: String = "",
+    val topicTag: String? = null,
+    val isSilent: Boolean = false,
+    val scheduledAtMillis: Long? = null,
+    val messageEffect: String? = null,
+    val isViewOnce: Boolean = false,
+    val viewedBy: List<String> = emptyList(),
+    val isLiveLocation: Boolean = false,
+    val voiceTranscript: String? = null
+)
+
+@Keep
+data class PostExtendedMeta(
+    val postId: String = "",
+    val feelingMood: String? = null,
+    val backgroundHex: String? = null,
+    val taggedFriends: List<String> = emptyList(),
+    val pollQuestion: String? = null,
+    val pollOptions: List<String> = emptyList(),
+    val pollVotes: Map<String, Long> = emptyMap(),
+    val collabHandle: String? = null,
+    val isPinnedToProfile: Boolean = false,
+    val isArchived: Boolean = false,
+    val isDraft: Boolean = false,
+    val scheduledAtMillis: Long? = null,
+    val edited: Boolean = false,
+    val viewsCount: Long = 0L,
+    val locationLabel: String? = null,
+    val externalLink: String? = null
+)
+
+@Keep
+data class StoryExtendedMeta(
+    val storyId: String = "",
+    val musicTitle: String? = null,
+    val stickerEmoji: String? = null,
+    val locationTag: String? = null,
+    val linkUrl: String? = null,
+    val audienceType: String = "all",
+    val hiddenFromUids: List<String> = emptyList(),
+    val pollQuestion: String? = null,
+    val pollOptions: List<String> = emptyList(),
+    val pollVotes: Map<String, Long> = emptyMap(),
+    val quizQuestion: String? = null,
+    val quizOptions: List<String> = emptyList(),
+    val quizCorrectIdx: Int = 0,
+    val qaPrompt: String? = null,
+    val qaAnswers: List<String> = emptyList(),
+    val countdownTitle: String? = null,
+    val countdownMillis: Long? = null,
+    val isDualCamera: Boolean = false
+)
+
+@Keep
+data class UserProfileExtras(
+    val uid: String = "",
+    val coverColorHex: String = "#0B2559",
+    val workTitle: String = "",
+    val educationTitle: String = "",
+    val bioLinks: List<String> = emptyList(),
+    val profileSong: String = "",
+    val hobbies: List<String> = emptyList(),
+    val isPrivateAccount: Boolean = false,
+    val isProfessionalAccount: Boolean = false,
+    val isBusinessMode: Boolean = false,
+    val isPremiumMember: Boolean = false
+)
+
+@Keep
+data class BotProfile(
+    val handle: String,
+    val name: String,
+    val description: String,
+    val emoji: String,
+    val sampleCommands: List<String>
+)
+
+@Keep
+data class StorageBreakdown(
+    val totalKb: Long,
+    val mediaKb: Long,
+    val audioKb: Long,
+    val filesKb: Long,
+    val stickersKb: Long,
+    val largeItemsCount: Int
 )

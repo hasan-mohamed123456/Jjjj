@@ -34,6 +34,8 @@ import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tag
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -62,9 +64,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.data.model.ChatThread
+import com.example.data.model.MadarUtilities
+import com.example.data.model.MarketplaceItem
 import com.example.data.model.SocialComment
 import com.example.data.model.SocialFollow
 import com.example.data.model.SocialGroup
+import com.example.data.model.SocialPage
 import com.example.data.model.SocialPost
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
@@ -95,11 +100,15 @@ fun ExploreScreen(
     onDeletePost: (String) -> Unit,
     onToggleJoinGroup: (SocialGroup) -> Unit,
     onToggleFollow: (targetUid: String, targetName: String, targetHandle: String) -> Unit,
-    onOpenReels: () -> Unit
+    onOpenReels: () -> Unit,
+    socialPages: List<SocialPage> = emptyList(),
+    marketplaceItems: List<MarketplaceItem> = emptyList(),
+    offensiveKeywords: List<String> = emptyList()
 ) {
     val watsColors = LocalWatsChatColors.current
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("الكل") }
+    var selectedHashtag by remember { mutableStateOf<String?>(null) }
     var inspectingPost by remember { mutableStateOf<SocialPost?>(null) }
     var commentingPost by remember { mutableStateOf<SocialPost?>(null) }
     var sharingPost by remember { mutableStateOf<SocialPost?>(null) }
@@ -111,22 +120,34 @@ fun ExploreScreen(
         follows.filter { it.followerUid == currentUserId }.map { it.targetUid }.toSet()
     }
 
-    val filteredPosts = remember(allPosts, query, selectedCategory) {
+    val trendingHashtags = remember(allPosts) {
+        allPosts.flatMap { MadarUtilities.extractHashtags(it.caption) }
+            .groupingBy { it }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .map { it.key }
+            .take(8)
+    }
+
+    val filteredPosts = remember(allPosts, query, selectedCategory, selectedHashtag) {
         val q = query.trim().lowercase()
         allPosts.filter { post ->
+            val visible = !post.isArchived && !post.isDraft
             val catOk = selectedCategory == "الكل" || post.categoryTag == selectedCategory
+            val tagOk = selectedHashtag == null || selectedHashtag!! in MadarUtilities.extractHashtags(post.caption)
             val qOk = q.isEmpty() ||
                 post.caption.lowercase().contains(q) ||
                 post.authorName.lowercase().contains(q) ||
                 post.categoryTag.lowercase().contains(q) ||
                 (post.groupName?.lowercase()?.contains(q) == true)
-            catOk && qOk
+            visible && catOk && tagOk && qOk
         }.sortedByDescending {
             it.likedBy.size + it.commentCount + it.shareCount
         }
     }
 
-    val trendingReels = remember(allPosts) { allPosts.filter { it.sectionType == "reel" }.take(8) }
+    val trendingReels = remember(allPosts) { allPosts.filter { it.sectionType == "reel" && !it.isArchived }.take(8) }
     val suggestedCreators = remember(allPosts, currentUserId) {
         allPosts.filter { it.authorId != currentUserId }
             .distinctBy { it.authorId }
@@ -151,7 +172,7 @@ fun ExploreScreen(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("ابحث في المنشورات، الصور، الريلز، أو المجموعات…") },
+                    placeholder = { Text("ابحث في المنشورات، الصور، #الوسوم، أو المجموعات…") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     singleLine = true,
                     shape = RoundedCornerShape(18.dp),
@@ -173,6 +194,25 @@ fun ExploreScreen(
                             label = { Text(cat) },
                             modifier = Modifier.testTag("explore_category_$cat")
                         )
+                    }
+                }
+                if (trendingHashtags.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        trendingHashtags.forEach { tag ->
+                            FilterChip(
+                                selected = selectedHashtag == tag,
+                                onClick = { selectedHashtag = if (selectedHashtag == tag) null else tag },
+                                label = { Text(tag) },
+                                leadingIcon = { Icon(Icons.Filled.Tag, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                modifier = Modifier.testTag("explore_hashtag_$tag")
+                            )
+                        }
                     }
                 }
             }
@@ -249,6 +289,32 @@ fun ExploreScreen(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if ((socialPages.isNotEmpty() || marketplaceItems.isNotEmpty()) && query.isBlank()) {
+                item(span = { GridItemSpan(2) }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "أبرز الصفحات وعروض المتجر",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(socialPages.take(4), key = { "pg_${it.id}" }) { pg ->
+                                AssistChip(
+                                    onClick = { query = pg.name },
+                                    label = { Text("📄 ${pg.name} • ★${pg.ratingAvg}") }
+                                )
+                            }
+                            items(marketplaceItems.take(4), key = { "mk_${it.id}" }) { mk ->
+                                AssistChip(
+                                    onClick = { query = mk.title },
+                                    label = { Text("🛍️ ${mk.title} (${mk.priceLabel})") }
+                                )
                             }
                         }
                     }
@@ -485,6 +551,7 @@ fun ExploreScreen(
             post = post,
             commentsFlow = observeComments(post.id),
             currentUserProfile = userProfile,
+            offensiveKeywords = offensiveKeywords,
             onAddComment = { txt -> onAddComment(post, txt) },
             onDismiss = { commentingPost = null }
         )

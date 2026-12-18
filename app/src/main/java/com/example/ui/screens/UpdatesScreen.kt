@@ -759,6 +759,21 @@ private fun StatusComposerSheet(
                 )
             }
 
+            var audienceLabel by remember { mutableStateOf("الكل") }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf("الكل", "جهات اتصالي", "المقربون ⭐").forEach { aud ->
+                    FilterChip(
+                        selected = audienceLabel == aud,
+                        onClick = { audienceLabel = aud },
+                        label = { Text(aud) },
+                        modifier = Modifier.testTag("updates_audience_$aud")
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(10.dp))
 
             // Preview Card
@@ -1163,7 +1178,7 @@ private fun StatusViewerDialog(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "${status.seenBy.size} مشاهدة",
+                            text = "${status.seenBy.size} مشاهدة • حالة 24 ساعة",
                             color = Color.White.copy(alpha = 0.9f),
                             style = MaterialTheme.typography.labelLarge
                         )

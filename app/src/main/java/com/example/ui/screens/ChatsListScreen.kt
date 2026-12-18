@@ -82,6 +82,15 @@ import com.example.ui.components.formatChatTimestamp
 import com.example.ui.theme.LocalWatsChatColors
 import com.example.ui.viewmodel.ChatFilter
 
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.SwitchAccount
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.TextButton
+import com.example.data.model.ChatFolderConfig
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatsListScreen(
@@ -99,12 +108,26 @@ fun ChatsListScreen(
     onOpenSettings: () -> Unit,
     onTogglePin: (ChatThread) -> Unit,
     onToggleMute: (ChatThread) -> Unit,
-    onToggleArchive: (ChatThread) -> Unit
+    onToggleArchive: (ChatThread) -> Unit,
+    chatFolders: List<ChatFolderConfig> = emptyList(),
+    lockedChatIds: List<String> = emptyList(),
+    lockedChatsSecretCode: String? = null,
+    chatDrafts: Map<String, String> = emptyMap(),
+    registeredAccounts: List<UserProfile> = emptyList(),
+    onAddChatFolder: (title: String, filterType: String) -> Unit = { _, _ -> },
+    onToggleLockChat: (chatId: String, lock: Boolean) -> Unit = { _, _ -> },
+    onSetSecretCode: (String?) -> Unit = {},
+    onSwitchAccount: (String) -> Unit = {}
 ) {
     val watsColors = LocalWatsChatColors.current
     var searchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(ChatFilter.ALL) }
+    var selectedCustomFolder by remember { mutableStateOf<ChatFolderConfig?>(null) }
+    var showLockedVault by remember { mutableStateOf(false) }
+    var showLockedCodePrompt by remember { mutableStateOf(false) }
+    var showAddFolderDialog by remember { mutableStateOf(false) }
+    var showAccountSwitcher by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var selectedChatForActions by remember { mutableStateOf<ChatThread?>(null) }
 
@@ -226,6 +249,24 @@ fun ChatsListScreen(
                                     onOpenSettings()
                                 }
                             )
+                            DropdownMenuItem(
+                                text = { Text("تعيين الكود السري للمقفلة 🔐") },
+                                leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showLockedCodePrompt = true
+                                }
+                            )
+                            if (registeredAccounts.size > 1) {
+                                DropdownMenuItem(
+                                    text = { Text("تبديل الحساب (${registeredAccounts.size})") },
+                                    leadingIcon = { Icon(Icons.Filled.SwitchAccount, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showAccountSwitcher = true
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -261,7 +302,7 @@ fun ChatsListScreen(
             }
         }
 
-        // Liquid Glass Folder Filter Capsules
+        // Liquid Glass Folder Filter Capsules + Custom Folders + Locked Vault
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -270,14 +311,50 @@ fun ChatsListScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             ChatFilter.entries.forEach { filter ->
-                val isSelected = selectedFilter == filter
+                val isSelected = selectedCustomFolder == null && !showLockedVault && selectedFilter == filter
                 LiquidGlassSubMenuPill(
                     label = filter.labelAr,
                     selected = isSelected,
-                    onClick = { selectedFilter = filter },
+                    onClick = {
+                        selectedCustomFolder = null
+                        showLockedVault = false
+                        selectedFilter = filter
+                    },
                     testTag = "filter_chip_${filter.name.lowercase()}"
                 )
             }
+            chatFolders.forEach { folder ->
+                val isSel = selectedCustomFolder?.id == folder.id && !showLockedVault
+                LiquidGlassSubMenuPill(
+                    label = "📁 ${folder.title}",
+                    selected = isSel,
+                    onClick = {
+                        selectedCustomFolder = folder
+                        showLockedVault = false
+                    },
+                    testTag = "custom_folder_chip_${folder.id}"
+                )
+            }
+            if (lockedChatIds.isNotEmpty()) {
+                LiquidGlassSubMenuPill(
+                    label = "🔐 المقفلة (${lockedChatIds.size})",
+                    selected = showLockedVault,
+                    onClick = {
+                        if (lockedChatsSecretCode.isNullOrBlank()) {
+                            showLockedVault = !showLockedVault
+                        } else {
+                            showLockedCodePrompt = true
+                        }
+                    },
+                    testTag = "locked_chats_folder_chip"
+                )
+            }
+            LiquidGlassSubMenuPill(
+                label = "+ مجلد",
+                selected = false,
+                onClick = { showAddFolderDialog = true },
+                testTag = "add_folder_button"
+            )
         }
 
         if (smartDndMode != SmartDndMode.OFF) {
@@ -373,19 +450,41 @@ fun ChatsListScreen(
                 }
             }
             is UiState.Success -> {
-                val filteredChats = remember(chatsState.data, selectedFilter, searchQuery, currentUserId) {
+                val filteredChats = remember(
+                    chatsState.data, selectedFilter, selectedCustomFolder, showLockedVault,
+                    lockedChatIds, lockedChatsSecretCode, searchQuery, currentUserId
+                ) {
+                    val codeMatch = !lockedChatsSecretCode.isNullOrBlank() && searchQuery.trim() == lockedChatsSecretCode
                     chatsState.data.filter { chat ->
+                        val isLocked = chat.id in lockedChatIds
+                        if (showLockedVault || codeMatch) {
+                            if (!isLocked) return@filter false
+                        } else if (isLocked) {
+                            return@filter false
+                        }
                         val isArchived = currentUserId in chat.archivedBy
-                        val matchesTab = when (selectedFilter) {
-                            ChatFilter.ALL -> !isArchived
-                            ChatFilter.UNREAD -> !isArchived && chat.unreadCountFor(currentUserId) > 0
-                            ChatFilter.PERSONAL -> !isArchived && chat.chatType in setOf("direct", "self", "secret")
-                            ChatFilter.GROUPS -> !isArchived && chat.chatType == "group"
-                            ChatFilter.CHANNELS -> !isArchived && chat.chatType == "channel"
-                            ChatFilter.ARCHIVED -> isArchived
+                        val matchesTab = if (showLockedVault || codeMatch) {
+                            true
+                        } else if (selectedCustomFolder != null) {
+                            when (selectedCustomFolder!!.filterType) {
+                                "unread" -> !isArchived && chat.unreadCountFor(currentUserId) > 0
+                                "groups" -> !isArchived && chat.chatType == "group"
+                                "channels" -> !isArchived && chat.chatType == "channel"
+                                "secret" -> !isArchived && chat.chatType == "secret"
+                                else -> !isArchived
+                            }
+                        } else {
+                            when (selectedFilter) {
+                                ChatFilter.ALL -> !isArchived
+                                ChatFilter.UNREAD -> !isArchived && chat.unreadCountFor(currentUserId) > 0
+                                ChatFilter.PERSONAL -> !isArchived && chat.chatType in setOf("direct", "self", "secret")
+                                ChatFilter.GROUPS -> !isArchived && chat.chatType == "group"
+                                ChatFilter.CHANNELS -> !isArchived && chat.chatType == "channel"
+                                ChatFilter.ARCHIVED -> isArchived
+                            }
                         }
                         val title = chat.resolveTitle(currentUserId)
-                        val q = searchQuery.trim().lowercase()
+                        val q = if (codeMatch) "" else searchQuery.trim().lowercase()
                         val matchesQuery = q.isEmpty() ||
                             title.lowercase().contains(q) ||
                             chat.lastMessageText.lowercase().contains(q)
@@ -395,7 +494,7 @@ fun ChatsListScreen(
 
                 if (filteredChats.isEmpty()) {
                     EmptyChatsView(
-                        isFilterActive = selectedFilter != ChatFilter.ALL || searchQuery.isNotBlank(),
+                        isFilterActive = selectedFilter != ChatFilter.ALL || selectedCustomFolder != null || showLockedVault || searchQuery.isNotBlank(),
                         onOpenSelfChat = onOpenSelfChat,
                         onOpenNewChat = onOpenNewChatSheet
                     )
@@ -408,6 +507,8 @@ fun ChatsListScreen(
                             ChatThreadRow(
                                 chat = chat,
                                 currentUserId = currentUserId,
+                                draftText = chatDrafts[chat.id],
+                                isLocked = chat.id in lockedChatIds,
                                 onClick = { onOpenChat(chat.id) },
                                 onLongClick = { selectedChatForActions = chat },
                                 modifier = Modifier.animateItem()
@@ -460,8 +561,140 @@ fun ChatsListScreen(
                         selectedChatForActions = null
                     }
                 )
+                val isChatLocked = chat.id in lockedChatIds
+                ListItem(
+                    headlineContent = { Text(if (isChatLocked) "إزالة من الدردشات المقفلة" else "قفل المحادثة 🔐") },
+                    leadingContent = {
+                        Icon(
+                            if (isChatLocked) Icons.Filled.LockOpen else Icons.Filled.Lock,
+                            contentDescription = null
+                        )
+                    },
+                    modifier = Modifier
+                        .clickable {
+                            onToggleLockChat(chat.id, !isChatLocked)
+                            selectedChatForActions = null
+                        }
+                        .testTag("chat_action_toggle_lock")
+                )
             }
         }
+    }
+
+    if (showAddFolderDialog) {
+        var folderTitle by remember { mutableStateOf("") }
+        var folderType by remember { mutableStateOf("groups") }
+        AlertDialog(
+            onDismissRequest = { showAddFolderDialog = false },
+            title = { Text("إنشاء مجلد دردشات مخصص 📁") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = folderTitle,
+                        onValueChange = { if (it.length <= 28) folderTitle = it },
+                        label = { Text("اسم المجلد (مثل: العمل، الدراسة)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("new_folder_title_input")
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("all" to "الكل", "unread" to "غير مقروءة", "groups" to "مجموعات", "channels" to "قنوات", "secret" to "سرية").forEach { (k, lbl) ->
+                            FilterChip(
+                                selected = folderType == k,
+                                onClick = { folderType = k },
+                                label = { Text(lbl) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onAddChatFolder(folderTitle.trim(), folderType)
+                        showAddFolderDialog = false
+                    },
+                    enabled = folderTitle.isNotBlank(),
+                    modifier = Modifier.testTag("create_folder_confirm_button")
+                ) { Text("حفظ المجلد") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddFolderDialog = false }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    if (showLockedCodePrompt) {
+        var codeInput by remember { mutableStateOf("") }
+        var isSettingMode by remember { mutableStateOf(lockedChatsSecretCode.isNullOrBlank()) }
+        AlertDialog(
+            onDismissRequest = { showLockedCodePrompt = false },
+            title = { Text(if (isSettingMode) "تعيين الكود السري للمقفلة" else "أدخل الكود السري لفتح المقفلة 🔐") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = codeInput,
+                        onValueChange = { codeInput = it },
+                        label = { Text("الكود السري (كلمة أو أرقام)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("locked_chats_code_input")
+                    )
+                    if (!lockedChatsSecretCode.isNullOrBlank()) {
+                        TextButton(onClick = { isSettingMode = !isSettingMode }) {
+                            Text(if (isSettingMode) "إلغاء التغيير وفتح الخزنة" else "تغيير الكود السري")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (isSettingMode) {
+                            onSetSecretCode(codeInput.trim().ifBlank { null })
+                            showLockedCodePrompt = false
+                        } else if (codeInput.trim() == lockedChatsSecretCode) {
+                            showLockedVault = true
+                            showLockedCodePrompt = false
+                        }
+                    },
+                    modifier = Modifier.testTag("locked_chats_code_confirm")
+                ) { Text(if (isSettingMode) "حفظ الكود" else "فتح الخزنة") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLockedCodePrompt = false }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    if (showAccountSwitcher) {
+        AlertDialog(
+            onDismissRequest = { showAccountSwitcher = false },
+            title = { Text("التبديل بين الحسابات المسجّلة") },
+            text = {
+                Column {
+                    registeredAccounts.forEach { acc ->
+                        ListItem(
+                            headlineContent = { Text(acc.displayName) },
+                            supportingContent = { Text("@${acc.handle}") },
+                            leadingContent = { UserAvatar(name = acc.displayName, size = 36.dp) },
+                            modifier = Modifier.clickable {
+                                onSwitchAccount(acc.uid)
+                                showAccountSwitcher = false
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAccountSwitcher = false }) { Text("إغلاق") }
+            }
+        )
     }
 }
 
@@ -470,6 +703,8 @@ fun ChatsListScreen(
 private fun ChatThreadRow(
     chat: ChatThread,
     currentUserId: String,
+    draftText: String? = null,
+    isLocked: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -569,6 +804,7 @@ private fun ChatThreadRow(
                     Spacer(modifier = Modifier.width(4.dp))
                 }
                 val previewText = when {
+                    !draftText.isNullOrBlank() -> "مسودة: ${draftText.trim()}"
                     chat.lastMessageText.isBlank() -> "لا توجد رسائل بعد"
                     isSentByMe -> "أنت: ${chat.lastMessageText}"
                     else -> chat.lastMessageText
@@ -576,11 +812,20 @@ private fun ChatThreadRow(
                 Text(
                     text = previewText,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (!draftText.isNullOrBlank()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                if (isLocked) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Filled.Lock,
+                        contentDescription = "مقفل",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
                 Spacer(modifier = Modifier.width(8.dp))
                 if (isMuted) {
                     Icon(

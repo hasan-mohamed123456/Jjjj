@@ -77,9 +77,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import com.example.data.model.ChatMessage
 import com.example.data.model.ChatThread
 import com.example.data.model.Contact
+import com.example.data.model.MadarUtilities
 import com.example.ui.theme.LocalWatsChatColors
 import java.util.Locale
 
@@ -95,10 +99,13 @@ fun RichMessageBody(
     onUnlockMood: () -> Unit = {},
     onChooseEnding: (Int) -> Unit = {},
     onAdvanceSequence: () -> Unit = {},
-    onVerifyKeyUnlock: (String) -> Unit = {}
+    onVerifyKeyUnlock: (String) -> Unit = {},
+    onMarkViewOnceViewed: () -> Unit = {}
 ) {
     val watsColors = LocalWatsChatColors.current
     var spoilerRevealed by remember(message.id) { mutableStateOf(false) }
+    var showTranslation by remember(message.id) { mutableStateOf(false) }
+    var videoNotePlaying by remember(message.id) { mutableStateOf(false) }
 
     if (!message.forwardedFromName.isNullOrBlank() && !message.deleted) {
         Row(
@@ -130,6 +137,50 @@ fun RichMessageBody(
         return
     }
 
+    // Topic, Silent, Scheduled, and Effect badges
+    if (!message.topicTag.isNullOrBlank() || message.isSilent || message.scheduledAtMillis != null || !message.messageEffect.isNullOrBlank()) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(bottom = 4.dp)
+        ) {
+            if (!message.topicTag.isNullOrBlank()) {
+                Text(
+                    text = "#${message.topicTag}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            if (!message.messageEffect.isNullOrBlank()) {
+                Text(text = message.messageEffect, fontSize = 14.sp)
+            }
+            if (message.isSilent) {
+                Text(
+                    text = "🔕 صامت",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = watsColors.bubbleTimestamp
+                )
+            }
+            if (message.scheduledAtMillis != null) {
+                Text(
+                    text = "⏰ مجدولة",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+    }
+
+    if (message.isViewOnce) {
+        ViewOnceMessageCard(
+            message = message,
+            currentUserId = currentUserId,
+            onRevealOnce = onMarkViewOnceViewed
+        )
+        return
+    }
+
     if (message.messageType in setOf("mood_delayed", "multi_ending", "sequence", "key_locked")) {
         SmartMessageBubbleContent(
             message = message,
@@ -154,6 +205,14 @@ fun RichMessageBody(
     }
 
     when (message.messageType) {
+        "video_note" -> {
+            VideoNoteBubbleCard(
+                message = message,
+                isPlaying = videoNotePlaying,
+                onTogglePlay = { videoNotePlaying = !videoNotePlaying }
+            )
+            return
+        }
         "sticker" -> {
             val bmp = remember(message.imageBase64) {
                 message.imageBase64?.let { decodeBase64ToBitmap(it) }
@@ -221,6 +280,13 @@ fun RichMessageBody(
                         style = MaterialTheme.typography.labelSmall,
                         color = watsColors.bubbleTimestamp
                     )
+                    if (!message.voiceTranscript.isNullOrBlank()) {
+                        Text(
+                            text = "📝 النص: ${message.voiceTranscript}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
         }
@@ -368,7 +434,7 @@ fun RichMessageBody(
                     Spacer(modifier = Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = message.locationLabel ?: "موقع مشترك",
+                            text = (if (message.isLiveLocation) "📡 موقع مباشر: " else "") + (message.locationLabel ?: "موقع مشترك"),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Bold,
                             color = watsColors.onBubble
@@ -463,6 +529,39 @@ fun RichMessageBody(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary
             )
+        }
+        if (showTranslation) {
+            val translated = remember(message.text) {
+                MadarUtilities.translateMessageText(message.text)
+            }
+            Text(
+                text = translated,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+        if (message.text.length >= 4) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clickable { showTranslation = !showTranslation }
+                    .padding(top = 2.dp)
+                    .testTag("translate_msg_toggle_${message.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Translate,
+                    contentDescription = "ترجمة الرسالة",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = if (showTranslation) "إخفاء الترجمة" else "ترجمة",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
         }
     }
 }
@@ -617,11 +716,13 @@ fun PollCreatorDialog(
 fun LocationShareDialog(
     onDismiss: () -> Unit,
     onRequestGps: ((label: String, lat: Double, lng: Double) -> Unit) -> Unit,
-    onShareLocation: (label: String, lat: Double?, lng: Double?) -> Unit
+    onShareLocation: (label: String, lat: Double?, lng: Double?) -> Unit,
+    onShareLiveLocation: (label: String, lat: Double?, lng: Double?) -> Unit = onShareLocation
 ) {
     var placeLabel by remember { mutableStateOf("بغداد، العراق") }
     var lat by remember { mutableStateOf<Double?>(33.3152) }
     var lng by remember { mutableStateOf<Double?>(44.3661) }
+    var shareAsLive by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -649,14 +750,26 @@ fun LocationShareDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { shareAsLive = !shareAsLive }
+                ) {
+                    Checkbox(checked = shareAsLive, onCheckedChange = { shareAsLive = it })
+                    Text("مشاركة الموقع المباشر الحي 📡", style = MaterialTheme.typography.bodyMedium)
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onShareLocation(placeLabel.trim(), lat, lng) },
+                onClick = {
+                    if (shareAsLive) onShareLiveLocation(placeLabel.trim(), lat, lng)
+                    else onShareLocation(placeLabel.trim(), lat, lng)
+                },
                 enabled = placeLabel.isNotBlank()
             ) {
-                Text("إرسال الموقع")
+                Text(if (shareAsLive) "بث الموقع المباشر" else "إرسال الموقع")
             }
         },
         dismissButton = {
@@ -834,7 +947,8 @@ fun ChatInfoBottomSheet(
     onAddMembers: (List<Contact>) -> Unit,
     onSetDisappearingTimer: (Long) -> Unit,
     onClearChat: () -> Unit,
-    onCopiedInviteLink: () -> Unit
+    onCopiedInviteLink: () -> Unit,
+    onOpenGroupManagement: () -> Unit = {}
 ) {
     val clipboard = LocalClipboardManager.current
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -907,7 +1021,11 @@ fun ChatInfoBottomSheet(
                 if (chat.chatType == "group" || chat.chatType == "channel") {
                     OutlinedButton(
                         onClick = {
-                            clipboard.setText(AnnotatedString("https://watsgram.app/join/${chat.id}"))
+                            val link = MadarUtilities.generateInviteLink(
+                                if (chat.chatType == "channel") "channel" else "group",
+                                chat.id
+                            )
+                            clipboard.setText(AnnotatedString(link))
                             onCopiedInviteLink()
                         },
                         modifier = Modifier.weight(1f)
@@ -921,13 +1039,26 @@ fun ChatInfoBottomSheet(
 
             if (chat.chatType == "group" || chat.chatType == "channel") {
                 Spacer(modifier = Modifier.height(6.dp))
-                OutlinedButton(
-                    onClick = { showAddMemberPicker = true },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Filled.GroupAdd, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (chat.chatType == "channel") "إضافة مشتركين للقناة" else "إضافة أعضاء للمجموعة")
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { showAddMemberPicker = true },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.GroupAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(if (chat.chatType == "channel") "إضافة مشتركين" else "إضافة أعضاء", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenGroupManagement()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("open_group_management_button")
+                    ) {
+                        Text("المواضيع والإدارة", maxLines = 1)
+                    }
                 }
             }
 

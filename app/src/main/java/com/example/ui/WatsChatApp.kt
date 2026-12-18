@@ -319,6 +319,26 @@ private fun AuthenticatedWatsChatShell(
     val moodAura by mainViewModel.moodAura.collectAsStateWithLifecycle()
     val moodNote by mainViewModel.moodNote.collectAsStateWithLifecycle()
     val timeCapsules by mainViewModel.timeCapsules.collectAsStateWithLifecycle()
+    val chatDrafts by mainViewModel.chatDrafts.collectAsStateWithLifecycle()
+    val chatFolders by mainViewModel.chatFolders.collectAsStateWithLifecycle()
+    val lockedChatIds by mainViewModel.lockedChatIds.collectAsStateWithLifecycle()
+    val lockedChatsSecretCode by mainViewModel.lockedChatsSecretCode.collectAsStateWithLifecycle()
+    val registeredAccounts by mainViewModel.registeredAccounts.collectAsStateWithLifecycle()
+    val scheduledEvents by mainViewModel.scheduledEvents.collectAsStateWithLifecycle()
+    val privacySettings by mainViewModel.privacySettings.collectAsStateWithLifecycle()
+    val connectedSessions by mainViewModel.connectedSessions.collectAsStateWithLifecycle()
+    val socialPages by mainViewModel.socialPages.collectAsStateWithLifecycle()
+    val marketplaceItems by mainViewModel.marketplaceItems.collectAsStateWithLifecycle()
+    val friendNotes by mainViewModel.friendNotes.collectAsStateWithLifecycle()
+    val savedCollections by mainViewModel.savedCollections.collectAsStateWithLifecycle()
+    val storyHighlights by mainViewModel.storyHighlights.collectAsStateWithLifecycle()
+    val recentlyDeletedPosts by mainViewModel.recentlyDeletedPosts.collectAsStateWithLifecycle()
+    val friendRequests by mainViewModel.friendRequests.collectAsStateWithLifecycle()
+    val closeFriendsUids by mainViewModel.closeFriendsUids.collectAsStateWithLifecycle()
+    val restrictedUids by mainViewModel.restrictedUids.collectAsStateWithLifecycle()
+    val mutedUids by mainViewModel.mutedUids.collectAsStateWithLifecycle()
+    val offensiveKeywords by mainViewModel.offensiveKeywords.collectAsStateWithLifecycle()
+    val userProfileExtras by mainViewModel.userProfileExtras.collectAsStateWithLifecycle()
 
     var pinUnlocked by remember(currentUserId) { mutableStateOf(false) }
 
@@ -689,7 +709,16 @@ private fun AuthenticatedWatsChatShell(
                                         },
                                         onTogglePin = mainViewModel::toggleChatPin,
                                         onToggleMute = mainViewModel::toggleChatMute,
-                                        onToggleArchive = mainViewModel::toggleChatArchive
+                                        onToggleArchive = mainViewModel::toggleChatArchive,
+                                        chatFolders = chatFolders,
+                                        lockedChatIds = lockedChatIds,
+                                        lockedChatsSecretCode = lockedChatsSecretCode,
+                                        chatDrafts = chatDrafts,
+                                        registeredAccounts = registeredAccounts,
+                                        onAddChatFolder = mainViewModel::addChatFolder,
+                                        onToggleLockChat = mainViewModel::toggleLockedChat,
+                                        onSetSecretCode = mainViewModel::setLockedChatsSecretCode,
+                                        onSwitchAccount = mainViewModel::switchAccount
                                     )
 
                                     1 -> ContactsScreen(
@@ -768,7 +797,11 @@ private fun AuthenticatedWatsChatShell(
                                             val p = profile ?: return@CallsScreen
                                             mainViewModel.startCall(p, receiverUid, receiverName, callType)
                                         },
-                                        onDeleteCall = mainViewModel::deleteCall
+                                        onDeleteCall = mainViewModel::deleteCall,
+                                        scheduledEvents = scheduledEvents,
+                                        onCreateScheduledCall = mainViewModel::createCallScheduleEvent,
+                                        onToggleEventRsvp = mainViewModel::toggleEventRsvp,
+                                        protectIpInCalls = privacySettings.protectIpInCalls
                                     )
                                     }
                                 }
@@ -832,7 +865,66 @@ private fun AuthenticatedWatsChatShell(
                             },
                             moodAura = moodAura,
                             moodNote = moodNote,
-                            onSaveMoodAura = mainViewModel::setMoodAura
+                            onSaveMoodAura = mainViewModel::setMoodAura,
+                            friendNotes = friendNotes,
+                            socialPages = socialPages,
+                            marketplaceItems = marketplaceItems,
+                            friendRequests = friendRequests,
+                            closeFriendsUids = closeFriendsUids,
+                            restrictedUids = restrictedUids,
+                            mutedUids = mutedUids,
+                            offensiveKeywords = offensiveKeywords,
+                            onPublishNote = { txt, music ->
+                                val p = profile ?: return@SocialCommunityScreen
+                                mainViewModel.publishFriendNote(p, txt, music)
+                            },
+                            onCreateExtendedPost = { caption, images, videoUri, group, category, meta ->
+                                val p = profile ?: return@SocialCommunityScreen
+                                mainViewModel.createSocialPost(
+                                    author = p,
+                                    sectionType = "community",
+                                    caption = caption,
+                                    mediaImagesBase64 = images,
+                                    videoUri = videoUri,
+                                    groupId = group?.id,
+                                    groupName = group?.name,
+                                    categoryTag = category,
+                                    extendedMeta = meta
+                                )
+                            },
+                            onEditPost = mainViewModel::editSocialPost,
+                            onVotePostPoll = { post, idx -> mainViewModel.voteSocialPostPoll(post.id, idx) },
+                            onPinPost = { post ->
+                                mainViewModel.updatePostMeta(post.id) { it.copy(isPinnedToProfile = !post.isPinnedToProfile) }
+                            },
+                            onArchivePost = mainViewModel::archiveOrDeletePostWithBackup,
+                            onSaveToCollection = { post -> mainViewModel.savePostToCollection("عام", post.id) },
+                            onCreateExtendedStory = { mediaType, text, bgHex, img, vid, meta ->
+                                val p = profile ?: return@SocialCommunityScreen
+                                mainViewModel.createSocialStory(p, mediaType, text, bgHex, img, vid, meta)
+                            },
+                            onVoteStoryPoll = mainViewModel::voteStoryPoll,
+                            onSubmitStoryQa = mainViewModel::submitStoryQaAnswer,
+                            onSaveStoryToHighlight = mainViewModel::addStoryToHighlight,
+                            onCreatePage = mainViewModel::addSocialPage,
+                            onUpdatePage = mainViewModel::updateSocialPage,
+                            onAddMarketplaceItem = mainViewModel::addMarketplaceItem,
+                            onContactMarketplaceSeller = { item ->
+                                val p = profile ?: return@SocialCommunityScreen
+                                val sellerContact = com.example.data.model.Contact(
+                                    id = item.sellerUid,
+                                    contactUid = item.sellerUid,
+                                    handle = item.sellerHandle,
+                                    displayName = item.sellerName
+                                )
+                                mainViewModel.openDirectChat(p, sellerContact) { chatId ->
+                                    navController.navigate(Routes.chatDetail(chatId))
+                                }
+                            },
+                            onRespondFriendRequest = mainViewModel::respondFriendRequest,
+                            onToggleCloseFriend = mainViewModel::toggleCloseFriend,
+                            onToggleRestrictedUser = mainViewModel::toggleRestrictedUser,
+                            onToggleMutedUser = mainViewModel::toggleMutedUser
                         )
                     }
 
@@ -876,7 +968,29 @@ private fun AuthenticatedWatsChatShell(
                                 mainViewModel.createSocialStory(p, mediaType, text, bgHex, img, vid)
                             },
                             onMarkStorySeen = mainViewModel::markSocialStorySeen,
-                            onDeleteStory = mainViewModel::deleteSocialStory
+                            onDeleteStory = mainViewModel::deleteSocialStory,
+                            offensiveKeywords = offensiveKeywords,
+                            onCreateExtendedMediaPost = { caption, images, videoUri, category, meta ->
+                                val p = profile ?: return@MediaGalleryScreen
+                                mainViewModel.createSocialPost(
+                                    author = p,
+                                    sectionType = "media",
+                                    caption = caption,
+                                    mediaImagesBase64 = images,
+                                    videoUri = videoUri,
+                                    categoryTag = category,
+                                    extendedMeta = meta
+                                )
+                            },
+                            onCreateExtendedStory = { mediaType, text, bgHex, img, vid, meta ->
+                                val p = profile ?: return@MediaGalleryScreen
+                                mainViewModel.createSocialStory(p, mediaType, text, bgHex, img, vid, meta)
+                            },
+                            onVotePostPoll = { post, idx -> mainViewModel.voteSocialPostPoll(post.id, idx) },
+                            onVoteStoryPoll = mainViewModel::voteStoryPoll,
+                            onSubmitStoryQa = mainViewModel::submitStoryQaAnswer,
+                            onSaveStoryToHighlight = mainViewModel::addStoryToHighlight,
+                            onSaveToCollection = { post -> mainViewModel.savePostToCollection("صور مميزة", post.id) }
                         )
                     }
 
@@ -922,7 +1036,8 @@ private fun AuthenticatedWatsChatShell(
                                 val p = profile ?: return@ReelsScreen
                                 mainViewModel.sharePostToChat(post, chat, p.displayName.ifBlank { "أنا" })
                             },
-                            onDeleteReel = mainViewModel::deleteSocialPost
+                            onDeleteReel = mainViewModel::deleteSocialPost,
+                            offensiveKeywords = offensiveKeywords
                         )
                     }
 
@@ -966,12 +1081,16 @@ private fun AuthenticatedWatsChatShell(
                                 val p = profile ?: return@ExploreScreen
                                 mainViewModel.toggleFollowUser(p, targetUid, targetName, targetHandle)
                             },
-                            onOpenReels = { navigateTopSection(Routes.REELS) }
+                            onOpenReels = { navigateTopSection(Routes.REELS) },
+                            socialPages = socialPages,
+                            marketplaceItems = marketplaceItems,
+                            offensiveKeywords = offensiveKeywords
                         )
                     }
 
                     // SECTION 6: UNIFIED SOCIAL PROFILE
                     composable(Routes.SOCIAL_PROFILE) {
+                        val storiesList = (socialStoriesState as? UiState.Success)?.data.orEmpty()
                         SocialProfileScreen(
                             currentUserId = currentUserId,
                             userProfile = profile,
@@ -1032,11 +1151,37 @@ private fun AuthenticatedWatsChatShell(
                                 scope.launch {
                                     snackbarHostState.showSnackbar("تم نسخ المعرّف @$handle")
                                 }
-                            }
+                            },
+                            userProfileExtras = userProfileExtras,
+                            storyHighlights = storyHighlights,
+                            savedCollections = savedCollections,
+                            recentlyDeletedPosts = recentlyDeletedPosts,
+                            allStories = storiesList,
+                            offensiveKeywords = offensiveKeywords,
+                            onUpdateProfileExtras = mainViewModel::updateUserProfileExtras,
+                            onEditPost = mainViewModel::editSocialPost,
+                            onRestoreDeletedPost = { backup ->
+                                val p = profile ?: return@SocialProfileScreen
+                                mainViewModel.restoreDeletedPost(backup, p)
+                            },
+                            onSaveToCollection = mainViewModel::savePostToCollection,
+                            onPinPost = { post ->
+                                mainViewModel.updatePostMeta(post.id) { it.copy(isPinnedToProfile = !post.isPinnedToProfile) }
+                            },
+                            onArchivePost = mainViewModel::archiveOrDeletePostWithBackup,
+                            onVotePostPoll = { post, idx -> mainViewModel.voteSocialPostPoll(post.id, idx) }
                         )
                     }
 
                     composable(Routes.SETTINGS) {
+                        val allPostsList = (socialPostsState as? UiState.Success)?.data.orEmpty()
+                        val storageBreakdown = remember(allPostsList, customStickers, chatsList) {
+                            com.example.data.model.MadarUtilities.estimateStorageBreakdown(
+                                messages = emptyList(),
+                                posts = allPostsList,
+                                stickers = customStickers
+                            )
+                        }
                         SettingsAndProfileScreen(
                             userProfile = profile,
                             themeMode = themeMode,
@@ -1113,7 +1258,30 @@ private fun AuthenticatedWatsChatShell(
                                     }
                                 )
                             },
-                            onBack = { navController.popBackStack() }
+                            onBack = { navController.popBackStack() },
+                            privacySettings = privacySettings,
+                            connectedSessions = connectedSessions,
+                            offensiveKeywords = offensiveKeywords,
+                            restrictedUids = restrictedUids,
+                            mutedUids = mutedUids,
+                            contacts = contactsList,
+                            storageBreakdown = storageBreakdown,
+                            isPremiumMember = userProfileExtras.isPremiumMember,
+                            registeredAccounts = registeredAccounts,
+                            onUpdatePrivacySettings = mainViewModel::updatePrivacySettings,
+                            onAddConnectedSession = mainViewModel::addConnectedSession,
+                            onTerminateSession = mainViewModel::terminateSession,
+                            onTerminateAllOtherSessions = mainViewModel::terminateAllOtherSessions,
+                            onUpdateOffensiveKeywords = mainViewModel::updateOffensiveKeywords,
+                            onToggleRestrictedUser = mainViewModel::toggleRestrictedUser,
+                            onToggleMutedUser = mainViewModel::toggleMutedUser,
+                            onClearLocalCaches = mainViewModel::clearLocalCaches,
+                            onExportBackupJson = mainViewModel::exportBackupJson,
+                            onImportBackupJson = mainViewModel::importBackupJson,
+                            onTogglePremiumMember = { enabled ->
+                                mainViewModel.updateUserProfileExtras { it.copy(isPremiumMember = enabled) }
+                            },
+                            onSwitchAccount = mainViewModel::switchAccount
                         )
                     }
 
@@ -1130,7 +1298,8 @@ private fun AuthenticatedWatsChatShell(
                                         repository = dataSource,
                                         currentUserId = currentUserId,
                                         chatId = chatId,
-                                        webSocketClient = webSocketClient
+                                        webSocketClient = webSocketClient,
+                                        themePreferences = themePreferences
                                     )
                                 }
                             }
@@ -1231,6 +1400,7 @@ private fun AuthenticatedWatsChatShell(
         ActiveCallDialog(
             call = call,
             currentUserId = currentUserId,
+            protectIpInCalls = privacySettings.protectIpInCalls,
             onEndCall = { duration ->
                 mainViewModel.endActiveCall(duration)
             }

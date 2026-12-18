@@ -6,13 +6,19 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.firebase.ChatDataSource
 import com.example.data.firebase.MessageContentDraft
 import com.example.data.local.LocalChatDataSource
+import com.example.data.model.ChatManagementMeta
 import com.example.data.model.ChatMessage
 import com.example.data.model.ChatThread
 import com.example.data.model.Contact
+import com.example.data.model.MadarBotEngine
+import com.example.data.model.MadarUtilities
+import com.example.data.model.MessageExtendedMeta
+import com.example.data.model.ScheduledEvent
 import com.example.data.model.UiState
 import com.example.data.network.WebSocketChatClient
 import com.example.data.network.WebSocketStatusInfo
 import com.example.data.preferences.SmartMessageCrypto
+import com.example.data.preferences.ThemePreferences
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -29,6 +35,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.flowOf
 import java.util.Date
 import java.util.UUID
 
@@ -36,7 +43,8 @@ class ChatDetailViewModel(
     private val repository: ChatDataSource,
     val currentUserId: String,
     val chatId: String,
-    private val webSocketClient: WebSocketChatClient? = null
+    private val webSocketClient: WebSocketChatClient? = null,
+    private val themePreferences: ThemePreferences? = null
 ) : ViewModel() {
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -54,6 +62,22 @@ class ChatDetailViewModel(
 
     val webSocketStatus: StateFlow<WebSocketStatusInfo> =
         webSocketClient?.status ?: MutableStateFlow(WebSocketStatusInfo())
+
+    val chatDrafts: StateFlow<Map<String, String>> =
+        (themePreferences?.chatDrafts ?: flowOf(emptyMap()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
+
+    val chatManagementMap: StateFlow<Map<String, ChatManagementMeta>> =
+        (themePreferences?.chatManagementMap ?: flowOf(emptyMap()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
+
+    val messageExtendedMap: StateFlow<Map<String, MessageExtendedMeta>> =
+        (themePreferences?.messageExtendedMap ?: flowOf(emptyMap()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
+
+    val scheduledEvents: StateFlow<List<ScheduledEvent>> =
+        (themePreferences?.scheduledEvents ?: flowOf(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
 
     private var typingClearJob: Job? = null
     private var lastTypingSentMillis: Long = 0L
@@ -126,10 +150,31 @@ class ChatDetailViewModel(
 
     val messages: StateFlow<UiState<List<ChatMessage>>> = combine(
         repository.observeMessages(currentUserId, chatId),
-        _liveSocketMessages
-    ) { persisted, liveSocket ->
+        _liveSocketMessages,
+        messageExtendedMap
+    ) { persisted, liveSocket, metaMap ->
         val seenIds = persisted.map { it.id }.toHashSet()
-        val merged = persisted + liveSocket.filter { it.id !in seenIds }
+        val merged = (persisted + liveSocket.filter { it.id !in seenIds }).map { raw ->
+            val ext = metaMap[raw.id]
+            val resolvedType = if (raw.messageType == "image" && raw.fileName == "__video_note__") "video_note" else raw.messageType
+            val computedTags = if (raw.hashtags.isEmpty()) MadarUtilities.extractHashtags(raw.text) else raw.hashtags
+            if (ext != null) {
+                raw.copy(
+                    messageType = resolvedType,
+                    topicTag = raw.topicTag ?: ext.topicTag,
+                    isSilent = raw.isSilent || ext.isSilent,
+                    scheduledAtMillis = raw.scheduledAtMillis ?: ext.scheduledAtMillis,
+                    messageEffect = raw.messageEffect ?: ext.messageEffect,
+                    isViewOnce = raw.isViewOnce || ext.isViewOnce,
+                    viewedBy = (raw.viewedBy + ext.viewedBy).distinct(),
+                    isLiveLocation = raw.isLiveLocation || ext.isLiveLocation,
+                    voiceTranscript = raw.voiceTranscript ?: ext.voiceTranscript,
+                    hashtags = computedTags
+                )
+            } else {
+                raw.copy(messageType = resolvedType, hashtags = computedTags)
+            }
+        }
         merged.sortedWith(
             compareBy<ChatMessage> {
                 it.createdAt ?: Timestamp(Long.MAX_VALUE / 1000L, 0)
@@ -587,6 +632,169 @@ class ChatDetailViewModel(
             repository.advanceMessageSequence(chatId, message)
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر عرض الخطوة التالية") }
         }
+    }
+
+    fun saveDraft(text: String) {
+        val prefs = themePreferences ?: return
+        viewModelScope.launch { prefs.setChatDraft(chatId, text) }
+    }
+
+    fun sendEnhancedText(
+        chatThread: ChatThread,
+        senderName: String,
+        text: String,
+        topicTag: String? = null,
+        isSilent: Boolean = false,
+        scheduledDelayMinutes: Int = 0,
+        messageEffect: String? = null,
+        isViewOnce: Boolean = false
+    ) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        val scheduledAt = if (scheduledDelayMinutes > 0) System.currentTimeMillis() + scheduledDelayMinutes * 60_000L else null
+        saveDraft("")
+        sendRichDraft(
+            chatThread = chatThread,
+            senderName = senderName,
+            draft = MessageContentDraft(
+                messageType = "text",
+                text = trimmed,
+                topicTag = topicTag,
+                isSilent = isSilent,
+                scheduledAtMillis = scheduledAt,
+                messageEffect = messageEffect,
+                isViewOnce = isViewOnce
+            )
+        )
+    }
+
+    fun sendVideoNote(
+        chatThread: ChatThread,
+        senderName: String,
+        caption: String,
+        durationSec: Long,
+        topicTag: String? = null
+    ) {
+        sendRichDraft(
+            chatThread = chatThread,
+            senderName = senderName,
+            draft = MessageContentDraft(
+                messageType = "video_note",
+                text = caption.trim(),
+                audioDurationSec = durationSec.coerceAtLeast(3L),
+                topicTag = topicTag
+            )
+        )
+    }
+
+    fun sendLiveLocation(
+        chatThread: ChatThread,
+        senderName: String,
+        label: String,
+        lat: Double?,
+        lng: Double?,
+        isLive: Boolean = true
+    ) {
+        sendRichDraft(
+            chatThread = chatThread,
+            senderName = senderName,
+            draft = MessageContentDraft(
+                messageType = "location",
+                locationLabel = label,
+                locationLat = lat,
+                locationLng = lng,
+                isLiveLocation = isLive
+            )
+        )
+    }
+
+    fun markViewOnceViewed(message: ChatMessage) {
+        viewModelScope.launch {
+            repository.markViewOnceViewed(chatId, message)
+                .onSuccess { _events.tryEmit("تم إخفاء رسالة العرض لمرة واحدة") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "تعذر تحديث حالة العرض") }
+        }
+    }
+
+    fun addGroupTopic(topic: String) {
+        val prefs = themePreferences ?: return
+        val clean = topic.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            prefs.updateChatManagementMeta(chatId) { meta ->
+                meta.copy(topics = (meta.topics + clean).distinct())
+            }
+            _events.tryEmit("تمت إضافة الموضوع #$clean")
+        }
+    }
+
+    fun togglePinTopic(topic: String) {
+        val prefs = themePreferences ?: return
+        viewModelScope.launch {
+            prefs.updateChatManagementMeta(chatId) { meta ->
+                val pinned = if (topic in meta.pinnedTopics) meta.pinnedTopics.filterNot { it == topic } else (meta.pinnedTopics + topic).distinct()
+                meta.copy(pinnedTopics = pinned)
+            }
+        }
+    }
+
+    fun toggleHideMembers(hide: Boolean) {
+        val prefs = themePreferences ?: return
+        viewModelScope.launch {
+            prefs.updateChatManagementMeta(chatId) { it.copy(hideMemberList = hide) }
+            _events.tryEmit(if (hide) "تم إخفاء قائمة الأعضاء" else "تم إظهار قائمة الأعضاء")
+        }
+    }
+
+    fun updateMemberPermissions(canPost: Boolean, canInvite: Boolean) {
+        val prefs = themePreferences ?: return
+        viewModelScope.launch {
+            prefs.updateChatManagementMeta(chatId) { it.copy(memberCanPost = canPost, memberCanInvite = canInvite) }
+            _events.tryEmit("تم تحديث صلاحيات الأعضاء")
+        }
+    }
+
+    fun updateWelcomeMessage(welcomeText: String) {
+        val prefs = themePreferences ?: return
+        viewModelScope.launch {
+            prefs.updateChatManagementMeta(chatId) { it.copy(welcomeMessage = welcomeText) }
+            _events.tryEmit("تم حفظ الرسالة الترحيبية")
+        }
+    }
+
+    fun resolveJoinRequest(uid: String, approve: Boolean) {
+        val prefs = themePreferences ?: return
+        viewModelScope.launch {
+            prefs.updateChatManagementMeta(chatId) { meta ->
+                meta.copy(joinRequests = meta.joinRequests.filterNot { it == uid })
+            }
+            _events.tryEmit(if (approve) "تمت الموافقة على طلب الانضمام" else "تم رفض الطلب")
+        }
+    }
+
+    fun createGroupEvent(title: String, desc: String, location: String) {
+        val prefs = themePreferences ?: return
+        viewModelScope.launch {
+            prefs.addScheduledEvent(chatId, title, desc, location, System.currentTimeMillis() + 3_600_000L, currentUserId)
+            _events.tryEmit("تمت جدولة الفعالية ✨")
+        }
+    }
+
+    fun toggleEventRsvp(eventId: String) {
+        val prefs = themePreferences ?: return
+        viewModelScope.launch { prefs.toggleEventRsvp(eventId, currentUserId) }
+    }
+
+    fun runInlineBotCommand(chatThread: ChatThread, botHandle: String, command: String) {
+        val botReply = MadarBotEngine.reply(botHandle, command)
+        sendRichDraft(
+            chatThread = chatThread,
+            senderName = "@$botHandle",
+            draft = MessageContentDraft(
+                messageType = "text",
+                text = "🤖 *@$botHandle*\n$botReply"
+            )
+        )
     }
 
     fun deleteForEveryone(message: ChatMessage) {
